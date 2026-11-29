@@ -24,7 +24,8 @@ npm test
 - [x] Step 2: intake (parser, validator, 422 report, file-problem email)
 - [x] Step 3: run factory, invitations at the standard fee (DRY_RUN), outbox, upload page and run board
 - [x] Step 4: policy engine, state machine, executor (row locks, guardrail, escalation email), golden run with structured replies
-- [ ] Steps 5 to 8: see build plan
+- [x] Step 5: reply cleaner, amount parser, rules + Claude classifier with cross-checks, POST /api/replies, reply simulator, 41-reply golden set
+- [ ] Steps 6 to 8: see build plan
 
 ## API (so far)
 `POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON
@@ -37,3 +38,7 @@ A bad file returns HTTP 422 and emails the error list to every valid manager add
 Error codes: `FILE_UNREADABLE`, `MISSING_SHEET`, `MISSING_COLUMN`, `EMPTY_INVITATIONS`, `UNKNOWN_CREATOR`,
 `CREATOR_NO_EMAIL`, `BAD_EMAIL`, `NO_MANAGER_EMAIL`, `DUPLICATE_ID`, `BAD_FEE`, `MAX_BELOW_STANDARD`,
 `MISSING_VALUE`, `BAD_DATE`. Request problems return 400/413 JSON (`NO_FILE`, `BAD_JSON`, `BAD_TIMING`, `FILE_TOO_LARGE`).
+
+`POST /api/replies` takes `{"invite_id": "INV-001", "from": "creator@example.com", "body": "Can you do 12k?", "subject"?: "...", "message_id"?: "...", "run_id"?: "..."}`
+and returns 202 with the rule applied, 200 for a duplicate `message_id`, 404 for an unknown invitation, and 409 when the
+invitation is already closed (the reply is logged, nothing is sent). Without `ANTHROPIC_API_KEY` the rule-based classifier is used.

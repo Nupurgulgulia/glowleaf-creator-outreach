@@ -10,7 +10,7 @@ import { assertDecisionSafe, decide, type Decision, type PolicyFlags } from "./p
 import type { Classification, InvitationState, Outcome, Rule, Stage } from "./types";
 
 export type MachineEvent =
-  | { type: "REPLY"; classification: Classification; text: string }
+  | { type: "REPLY"; classification: Classification; text: string; meta?: Record<string, unknown> }
   | { type: "REMINDER_DUE" }
   | { type: "CUTOFF_DUE" }
   | { type: "HARD_STOP" }

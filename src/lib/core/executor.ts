@@ -107,7 +107,7 @@ export async function processEvent(
     const flags = { confirmBelowStandardAtAsk: config.confirmBelowStandardAtAsk, holdNoteEnabled: config.holdNoteEnabled };
 
     if (event.type === "REPLY") {
-      await logEvent(q, runId, inviteId, "REPLY_CLASSIFIED", { classification: event.classification });
+      await logEvent(q, runId, inviteId, "REPLY_CLASSIFIED", { classification: event.classification, text: event.text.slice(0, 2000), ...event.meta });
     }
 
     let t = transition(inv, event, flags);

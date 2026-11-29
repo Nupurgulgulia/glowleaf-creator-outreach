@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { ReplySimulator } from "./ReplySimulator";
 
 interface Invitation {
   invite_id: string;
@@ -191,7 +192,10 @@ export function RunBoard({ runId }: { runId: string }) {
 
           <aside className="detail">
             {sel ? (
-              <InvitationDetail inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)} />
+              <>
+                <InvitationDetail inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)} />
+                <ReplySimulator runId={run.run_id} inviteId={sel.invite_id} from={sel.creator_email} closed={sel.outcome !== null} onSent={load} />
+              </>
             ) : (
               <p className="muted small">Select an invitation to see its email thread and timeline.</p>
             )}
