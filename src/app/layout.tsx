@@ -15,6 +15,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <a href="/" className="brand">
             <span className="leaf" aria-hidden>●</span> Glowleaf <span className="muted">Creator Outreach</span>
           </a>
+          <nav className="nav">
+            <a href="/">Upload</a>
+            <a href="/runs">Dashboard</a>
+          </nav>
         </header>
         <main className="container">{children}</main>
       </body>

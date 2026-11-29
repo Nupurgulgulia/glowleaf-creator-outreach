@@ -35,7 +35,14 @@ a { color: var(--accent); }
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
+.nav { display: flex; gap: 18px; font-size: 14px; }
+.nav a { color: var(--text); text-decoration: none; font-weight: 600; }
+.nav a:hover { color: var(--accent); }
 .brand { font-weight: 700; text-decoration: none; color: var(--text); }
 .leaf { color: var(--accent); }
 .container { max-width: 1100px; margin: 0 auto; padding: 32px 16px 64px; }
@@ -142,3 +149,20 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .check-ok summary::before { content: "✓ "; color: var(--ok); }
 .check-bad { border-color: var(--bad); }
 .check-bad summary::before { content: "✕ "; color: var(--bad); }
+
+/* Dashboard and rubric */
+.tabs-inline { margin-bottom: 0; border-bottom: 0; }
+.table-wrap { overflow-x: auto; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.c-ok { color: var(--ok); font-weight: 600; }
+.c-bad { color: var(--bad); font-weight: 600; }
+.c-warn { color: var(--warn); font-weight: 600; }
+.rubric { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.rubric-col { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.rubric-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.rubric-list .rule { margin-left: 0; margin-right: 4px; }
+.why { margin-top: 6px; }
+.why-group { margin-bottom: 14px; }
+.why-group h3 { margin: 0 0 6px; font-size: 15px; }
+.why-table { table-layout: fixed; width: 100%; }
+a.btn { text-decoration: none; display: inline-block; }

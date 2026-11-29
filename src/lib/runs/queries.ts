@@ -123,10 +123,16 @@ export async function listRuns(db: Db, limit = 20) {
     await db.query<Record<string, unknown>>(
       `SELECT r.id, r.status, r.created_at, r.source_filename,
               (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id) AS invitations,
-              (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome IS NULL) AS open
+              (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome IS NULL) AS open,
+              (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome = 'CONFIRMED') AS confirmed,
+              (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome = 'DECLINED') AS declined,
+              (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome = 'NO_RESPONSE') AS no_response,
+              (SELECT count(*)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome = 'ESCALATED') AS escalated,
+              (SELECT coalesce(sum(agreed_fee), 0)::int FROM invitations i WHERE i.run_id = r.id AND i.outcome = 'CONFIRMED') AS agreed_total,
+              r.summary_sent_at
          FROM runs r ORDER BY r.created_at DESC LIMIT $1`,
       [limit],
     )
   ).rows;
-  return rows.map((r) => ({ ...r, created_at: iso(r.created_at) }));
+  return rows.map((r) => ({ ...r, created_at: iso(r.created_at), summary_sent_at: r.summary_sent_at ? iso(r.summary_sent_at) : null }));
 }

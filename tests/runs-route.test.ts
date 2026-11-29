@@ -134,11 +134,14 @@ describe("POST /api/runs: valid file", () => {
     expect(raw.status).toBe(201);
   });
 
-  it("lists runs newest first", async () => {
+  it("lists runs newest first, with outcome counts and a limit", async () => {
     await POST(multipart(template()));
     await POST(multipart(new TextEncoder().encode("nope")));
-    const body = await (await LIST()).json();
+    const body = await (await LIST(new Request("http://localhost/api/runs"))).json();
     expect(body.runs.map((r: { status: string }) => r.status)).toEqual(["REJECTED", "RUNNING"]);
+    expect(body.runs[1]).toMatchObject({ invitations: 1, open: 1, confirmed: 0, declined: 0, no_response: 0, escalated: 0, agreed_total: 0 });
+    const one = await (await LIST(new Request("http://localhost/api/runs?limit=1"))).json();
+    expect(one.runs).toHaveLength(1);
   });
 });
 

@@ -19,6 +19,11 @@ The demo uploads a broken file (expects 422 and no creator email), then 12 invit
 replies that make every rule fire once. It prints each outcome, the exact summary email and the safety-check result,
 plus a link to the run board so you can watch it live.
 
+## Pages
+- `/` upload a workbook; recent runs underneath.
+- `/runs` (or `/dashboard`) the dashboard: every run ever uploaded, totals across runs, outcome counts per run, and how each outcome is decided.
+- `/runs/{id}` one run: invitations with the rule and reason that closed each, a "Why each outcome" tab, every email, the audit log and the safety-check result.
+
 ## How it behaves
 | Creator does | App does | Rule |
 |---|---|---|
@@ -56,7 +61,7 @@ Each manager gets exactly one email titled `Creator outreach summary` whose body
 | Method | Path | What it does |
 |---|---|---|
 | POST | `/api/runs` | Upload the workbook: multipart (any file field), JSON `{"file_base64", "filename", "timing"}` or a raw .xlsx body. 201 with the run, or 422 with every error |
-| GET | `/api/runs` | Recent runs |
+| GET | `/api/runs?limit=N` | Runs newest first with outcome counts and agreed-fee totals (default 50, max 500) |
 | GET | `/api/runs/{id}` | Run status, counts, every invitation and the audit log (also advances due timers) |
 | GET | `/api/runs/{id}/outbox` | Every email sent and received, oldest first |
 | GET | `/api/runs/{id}/check` | Invariant checker: `{"ok": true, "violations": [], "checked": [...]}` |

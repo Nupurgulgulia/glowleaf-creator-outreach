@@ -17,7 +17,7 @@ export function RecentRuns() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/runs")
+    fetch("/api/runs?limit=8")
       .then((r) => r.json())
       .then((b) => (b.runs ? setRuns(b.runs) : setError(b.message ?? "Could not load runs")))
       .catch((e) => setError(e.message));
@@ -25,7 +25,12 @@ export function RecentRuns() {
 
   return (
     <section className="panel">
-      <h2>Recent runs</h2>
+      <div className="row-between">
+        <h2>Recent runs</h2>
+        <Link href="/runs" className="small">
+          See all runs on the dashboard →
+        </Link>
+      </div>
       {error && <p className="muted small">{error}</p>}
       {!runs && !error && <p className="muted small">Loading...</p>}
       {runs && runs.length === 0 && <p className="muted small">No runs yet. Upload a workbook to start one.</p>}

@@ -16,6 +16,9 @@ export default function Home() {
       </section>
       <UploadCard />
       <RecentRuns />
+      <p className="small">
+        <a href="/runs">Open the dashboard</a> to see every run with its outcome counts and how each outcome is decided.
+      </p>
       <p className="muted small">
         Service status: <a href="/api/health">/api/health</a>
       </p>

@@ -60,12 +60,14 @@ export async function POST(req: Request) {
   }
 }
 
-/** GET /api/runs — recent runs, newest first. Also nudges a few due runs forward (opportunistic tick). */
-export async function GET() {
+/** GET /api/runs?limit=N: runs newest first (default 50, max 500) with outcome counts. Also nudges a few due runs forward. */
+export async function GET(req: Request) {
+  const asked = Number(new URL(req.url).searchParams.get("limit"));
+  const limit = Number.isInteger(asked) && asked > 0 ? Math.min(asked, 500) : 50;
   try {
     const db = await getDb();
     await tickDue(db, new Date(), 3).catch((e) => console.error("[GET /api/runs] opportunistic tick", e));
-    return json(200, { runs: await listRuns(db) });
+    return json(200, { runs: await listRuns(db, limit) });
   } catch (e) {
     console.error("[GET /api/runs]", e);
     return jsonError(503, "DATABASE_UNAVAILABLE", "The database could not be reached. Try again in a moment.");

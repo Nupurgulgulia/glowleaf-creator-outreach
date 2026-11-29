@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ReplySimulator } from "./ReplySimulator";
+import { Rubric } from "./Rubric";
+import { OUTCOME_ORDER, RUBRIC } from "@/lib/rubric";
 
 interface Invitation {
   invite_id: string;
@@ -74,6 +76,24 @@ const POLL_MS = 3000;
 const inr = (n: number | null) => (n == null ? "-" : `₹${n.toLocaleString("en-IN")}`);
 const time = (s: string) => new Date(s).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
+interface Why {
+  rule: string | null;
+  reason: string;
+}
+
+/** The closing event of each invitation: which rule closed it and why, in plain words. */
+function closingReasons(events: EventRow[]): Map<string, Why> {
+  const m = new Map<string, Why>();
+  for (const e of events) {
+    if (!e.invite_id || !e.type.startsWith("CLOSED_")) continue;
+    const reason = typeof e.payload?.reason === "string" ? e.payload.reason : e.type.replace("CLOSED_", "").toLowerCase();
+    m.set(e.invite_id, { rule: e.rule, reason });
+  }
+  return m;
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 function statusOf(i: Invitation): string {
   return i.outcome ?? i.stage;
 }
@@ -100,7 +120,7 @@ export function RunBoard({ runId }: { runId: string }) {
   const [run, setRun] = useState<RunView | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"board" | "outbox" | "audit">("board");
+  const [tab, setTab] = useState<"board" | "why" | "outbox" | "audit">("board");
   const [selected, setSelected] = useState<string | null>(null);
   const [check, setCheck] = useState<CheckResult | null>(null);
   const polls = useRef(0);
@@ -133,6 +153,7 @@ export function RunBoard({ runId }: { runId: string }) {
   }, [load]);
 
   const sel = useMemo(() => run?.invitations.find((i) => i.invite_id === selected) ?? null, [run, selected]);
+  const why = useMemo(() => closingReasons(run?.events ?? []), [run]);
 
   if (error && !run) {
     return (
@@ -176,9 +197,15 @@ export function RunBoard({ runId }: { runId: string }) {
       <CheckBanner check={check} />
 
       <div className="tabs">
-        {(["board", "outbox", "audit"] as const).map((t) => (
+        {(["board", "why", "outbox", "audit"] as const).map((t) => (
           <button key={t} className={`tab ${tab === t ? "tab-on" : ""}`} onClick={() => setTab(t)}>
-            {t === "board" ? `Invitations (${run.invitations.length})` : t === "outbox" ? `Emails (${messages.length})` : `Audit log (${run.events.length})`}
+            {t === "board"
+              ? `Invitations (${run.invitations.length})`
+              : t === "why"
+                ? "Why each outcome"
+                : t === "outbox"
+                  ? `Emails (${messages.length})`
+                  : `Audit log (${run.events.length})`}
           </button>
         ))}
       </div>
@@ -203,6 +230,11 @@ export function RunBoard({ runId }: { runId: string }) {
                   reminder {i.reminder_count}/1 · clarify {i.clarification_count}/1 · counter {i.counter_count}/1
                   {i.do_not_contact && <span className="dnc"> · do not contact</span>}
                 </div>
+                {why.get(i.invite_id) && (
+                  <div className="why small">
+                    <span className="rule">{why.get(i.invite_id)!.rule}</span> {capital(why.get(i.invite_id)!.reason)}
+                  </div>
+                )}
               </button>
             ))}
           </div>
@@ -220,8 +252,65 @@ export function RunBoard({ runId }: { runId: string }) {
         </div>
       )}
 
+      {tab === "why" && <WhyPanel invitations={run.invitations} why={why} />}
       {tab === "outbox" && <MessageList messages={messages} />}
       {tab === "audit" && <AuditLog events={run.events} />}
+    </>
+  );
+}
+
+function WhyPanel({ invitations, why }: { invitations: Invitation[]; why: Map<string, Why> }) {
+  const open = invitations.filter((i) => !i.outcome);
+  return (
+    <>
+      <section className="panel">
+        <h2>Why each creator ended where they did</h2>
+        {OUTCOME_ORDER.map((o) => {
+          const list = invitations.filter((i) => i.outcome === o);
+          return (
+            <div key={o} className="why-group">
+              <h3>
+                <span className={`pill pill-${o.toLowerCase()}`}>{o.replace("_", " ")}</span> {list.length}
+                <span className="muted small"> · {RUBRIC[o].summary}</span>
+              </h3>
+              {list.length === 0 ? (
+                <p className="muted small">None.</p>
+              ) : (
+                <table className="table why-table">
+                  <colgroup>
+                    <col style={{ width: "90px" }} />
+                    <col style={{ width: "160px" }} />
+                    <col style={{ width: "90px" }} />
+                    <col style={{ width: "60px" }} />
+                    <col />
+                  </colgroup>
+                  <tbody>
+                    {list.map((i) => (
+                      <tr key={i.invite_id}>
+                        <td className="nowrap">
+                          <strong>{i.invite_id}</strong>
+                        </td>
+                        <td>{i.creator_name}</td>
+                        <td className="nowrap">{i.agreed_fee != null ? inr(i.agreed_fee) : "-"}</td>
+                        <td className="nowrap">
+                          <span className="rule">{why.get(i.invite_id)?.rule ?? "-"}</span>
+                        </td>
+                        <td>{capital(why.get(i.invite_id)?.reason ?? i.escalation_reason ?? "")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          );
+        })}
+        {open.length > 0 && (
+          <p className="muted small">
+            Still open: {open.map((i) => `${i.invite_id} (${i.stage.replace(/_/g, " ").toLowerCase()})`).join(", ")}
+          </p>
+        )}
+      </section>
+      <Rubric />
     </>
   );
 }
@@ -257,8 +346,8 @@ function BoardHeader({ run }: { run: RunView }) {
     <section className="panel">
       <div className="row-between">
         <div>
-          <Link href="/" className="small">
-            ← All runs
+          <Link href="/runs" className="small">
+            ← Dashboard
           </Link>
           <h1 className="run-title">{run.source_filename ?? "Campaign run"}</h1>
           <div className="muted small">
