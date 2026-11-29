@@ -88,11 +88,13 @@ export function UploadCard() {
         />
         {file ? (
           <>
+            <span className="drop-icon" aria-hidden>✓</span>
             <strong>{file.name}</strong>
             <span className="muted small">{(file.size / 1024).toFixed(1)} KB · click to choose another</span>
           </>
         ) : (
           <>
+            <span className="drop-icon" aria-hidden>⇪</span>
             <strong>Drop the campaign workbook here</strong>
             <span className="muted small">or click to choose an .xlsx with Creators and Invitations sheets</span>
           </>

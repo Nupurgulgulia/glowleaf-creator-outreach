@@ -28,7 +28,7 @@ export function RecentRuns() {
       <div className="row-between">
         <h2>Recent runs</h2>
         <Link href="/runs" className="small">
-          See all runs on the dashboard →
+          Dashboard →
         </Link>
       </div>
       {error && <p className="muted small">{error}</p>}

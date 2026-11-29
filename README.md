@@ -21,7 +21,7 @@ plus a link to the run board so you can watch it live.
 
 ## Pages
 - `/` upload a workbook; recent runs underneath.
-- `/runs` (or `/dashboard`) the dashboard: every run ever uploaded, totals across runs, outcome counts per run, and how each outcome is decided.
+- `/runs` (or `/dashboard`) the dashboard: KPI tiles with sparklines, outcome mix, outcomes per run, why invitations closed (by rule), negotiation funnel, agreed fee vs the approved range, agreed fees over time, time to close, emails by type and escalation reasons. Date-range and campaign filters scope every chart; every chart has a hover tooltip and a table view; light and dark themes.
 - `/runs/{id}` one run: invitations with the rule and reason that closed each, a "Why each outcome" tab, every email, the audit log and the safety-check result.
 
 ## How it behaves
@@ -68,6 +68,7 @@ Each manager gets exactly one email titled `Creator outreach summary` whose body
 | POST | `/api/replies` | A creator reply: `{"invite_id", "from", "body", "subject"?, "message_id"?, "run_id"?}` |
 | POST | `/api/inbound/email` | Resend `email.received` webhook (signed) |
 | POST/GET | `/api/tick` | Advance every run with work due (for a cron service) |
+| GET | `/api/dashboard` | Everything the dashboard charts use: runs, one row per invitation with its closing rule, and email counts |
 | GET | `/api/health` | Health and configuration |
 
 A bad file returns HTTP 422 and emails the error list to every valid manager address in the file. No creator is

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ReplySimulator } from "./ReplySimulator";
 import { Rubric } from "./Rubric";
 import { OUTCOME_ORDER, RUBRIC } from "@/lib/rubric";
+import { OUTCOME_SERIES, SegmentedBar, fmtInr } from "./charts";
 
 interface Invitation {
   invite_id: string;
@@ -214,7 +215,12 @@ export function RunBoard({ runId }: { runId: string }) {
         <div className="board">
           <div className="cards">
             {run.invitations.map((i) => (
-              <button key={i.invite_id} className={`inv-card ${selected === i.invite_id ? "inv-card-on" : ""}`} onClick={() => setSelected(i.invite_id)}>
+              <button
+                key={i.invite_id}
+                className={`inv-card ${selected === i.invite_id ? "inv-card-on" : ""}`}
+                style={{ ["--card-mark" as string]: `var(--o-${(i.outcome ?? "open").toLowerCase()})` }}
+                onClick={() => setSelected(i.invite_id)}
+              >
                 <div className="row-between">
                   <strong>{i.invite_id}</strong>
                   <span className={`pill pill-${statusOf(i).toLowerCase()}`}>{statusOf(i).replace(/_/g, " ")}</span>
@@ -318,7 +324,7 @@ function WhyPanel({ invitations, why }: { invitations: Invitation[]; why: Map<st
 function CheckBanner({ check }: { check: CheckResult | null }) {
   if (!check) return null;
   return (
-    <details className={`check ${check.ok ? "check-ok" : "check-bad"}`}>
+    <details className={`safety ${check.ok ? "safety-ok" : "safety-bad"}`}>
       <summary>
         {check.ok
           ? `All ${check.checked.length} safety checks hold for this run`
@@ -341,7 +347,10 @@ function CheckBanner({ check }: { check: CheckResult | null }) {
 }
 
 function BoardHeader({ run }: { run: RunView }) {
-  const order = ["OPEN", "CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
+  const total = run.invitations.length;
+  const closed = total - (run.counts.OPEN ?? 0);
+  const agreed = run.invitations.reduce((a, i) => a + (i.outcome === "CONFIRMED" ? i.agreed_fee ?? 0 : 0), 0);
+  const parts = OUTCOME_SERIES.map((s) => ({ ...s, value: run.counts[s.key] ?? 0 })).filter((p) => p.key !== "OPEN" || p.value > 0);
   return (
     <section className="panel">
       <div className="row-between">
@@ -357,24 +366,45 @@ function BoardHeader({ run }: { run: RunView }) {
         <span className={`pill pill-lg pill-${run.status.toLowerCase()}`}>{run.status}</span>
       </div>
       {run.status !== "REJECTED" && (
-        <div className="stats">
-          {order.map((k) => (
-            <div key={k} className={`stat stat-${k.toLowerCase()}`}>
-              <div className="stat-n">{run.counts[k] ?? 0}</div>
-              <div className="stat-l">{k.replace("_", " ")}</div>
-            </div>
-          ))}
-          <div className="stat">
-            <div className="stat-n">
-              {run.status === "RUNNING" ? <Countdown to={run.hard_stop_at} /> : "all closed"}
-            </div>
-            <div className="stat-l">{run.status === "RUNNING" ? "to hard stop" : "hard stop not needed"}</div>
+        <>
+          <div className="progress-meta small">
+            <span>
+              <strong>{closed}</strong> of {total} invitations closed
+            </span>
+            <span className="muted">
+              {run.status === "RUNNING" ? (
+                <>
+                  hard stop in <Countdown to={run.hard_stop_at} />
+                </>
+              ) : (
+                "all closed"
+              )}
+              {" · "}summary {run.summary_sent_at ? `sent ${time(run.summary_sent_at)}` : "pending"}
+            </span>
           </div>
-          <div className="stat">
-            <div className="stat-n">{run.summary_sent_at ? time(run.summary_sent_at) : "pending"}</div>
-            <div className="stat-l">summary email</div>
+          <div style={{ marginTop: 8 }}>
+            <SegmentedBar parts={parts} tall />
           </div>
-        </div>
+          <div className="stats">
+            <div className="stat">
+              <div className="stat-n">{total}</div>
+              <div className="stat-l">invitations</div>
+            </div>
+            {parts.map((p) => (
+              <div key={p.key} className="stat">
+                <div className="stat-n">{p.value}</div>
+                <div className="stat-l">
+                  <span className="stat-key" style={{ background: p.color }} />
+                  {p.label.toLowerCase()}
+                </div>
+              </div>
+            ))}
+            <div className="stat">
+              <div className="stat-n">{fmtInr(agreed)}</div>
+              <div className="stat-l">agreed fees</div>
+            </div>
+          </div>
+        </>
       )}
     </section>
   );

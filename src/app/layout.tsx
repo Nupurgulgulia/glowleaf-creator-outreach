@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { NavLinks } from "@/components/NavLinks";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,12 +14,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <header className="topbar">
           <a href="/" className="brand">
-            <span className="leaf" aria-hidden>●</span> Glowleaf <span className="muted">Creator Outreach</span>
+            <span className="leaf" aria-hidden>
+              ✿
+            </span>
+            Glowleaf <span className="muted brand-sub">Creator Outreach</span>
           </a>
-          <nav className="nav">
-            <a href="/">Upload</a>
-            <a href="/runs">Dashboard</a>
-          </nav>
+          <NavLinks />
         </header>
         <main className="container">{children}</main>
       </body>

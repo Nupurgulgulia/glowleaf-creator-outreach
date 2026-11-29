@@ -2,7 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Rubric } from "./Rubric";
+import {
+  ChartCard,
+  Columns,
+  FeeRanges,
+  HBars,
+  LineArea,
+  OUTCOME_SERIES,
+  SegmentedBar,
+  Sparkline,
+  fmtInr,
+  fmtInrCompact,
+  fmtInt,
+  pct,
+  type Column,
+  type HBarRow,
+} from "./charts";
 
 interface RunRow {
   id: string;
@@ -19,164 +36,485 @@ interface RunRow {
   agreed_total: number;
 }
 
-const POLL_MS = 10000;
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
-type Filter = "ALL" | "RUNNING" | "COMPLETE" | "REJECTED";
+interface Inv {
+  run_id: string;
+  run_created_at: string;
+  invite_id: string;
+  creator_name: string;
+  campaign: string;
+  outcome: string | null;
+  stage: string;
+  agreed_fee: number | null;
+  standard_fee: number;
+  max_fee: number;
+  reminder_count: number;
+  clarification_count: number;
+  counter_count: number;
+  replied: boolean;
+  closed_at: string | null;
+  rule: string | null;
+  reason: string | null;
+}
+
+interface Data {
+  generated_at: string;
+  runs: RunRow[];
+  invitations: Inv[];
+  emails: { run_id: string; kind: string; status: string; n: number }[];
+}
+
+type Range = "all" | "today" | "7d" | "30d";
+const RANGES: { key: Range; label: string }[] = [
+  { key: "all", label: "All time" },
+  { key: "today", label: "Today" },
+  { key: "7d", label: "Last 7 days" },
+  { key: "30d", label: "Last 30 days" },
+];
+
+const RULES: Record<string, { label: string; outcome: string }> = {
+  D3: { label: "Said yes to the offer", outcome: "CONFIRMED" },
+  D4: { label: "Asked at or below standard", outcome: "CONFIRMED" },
+  D5: { label: "Asked within max", outcome: "CONFIRMED" },
+  D2: { label: "Off-brief request", outcome: "ESCALATED" },
+  D13: { label: "No reply after reminder", outcome: "NO_RESPONSE" },
+  D1: { label: "Opted out", outcome: "DECLINED" },
+  D7: { label: "Above max after counter", outcome: "DECLINED" },
+  D8: { label: "Said no", outcome: "DECLINED" },
+  D10: { label: "Unclear after clarifying", outcome: "DECLINED" },
+  T_HARD_STOP: { label: "Time limit reached", outcome: "" },
+  T_DELIVERY_FAILED: { label: "Email could not be delivered", outcome: "ESCALATED" },
+};
+const COLOR: Record<string, string> = Object.fromEntries(OUTCOME_SERIES.map((s) => [s.key, s.color]));
+
+const EMAIL_LABELS: Record<string, string> = {
+  INVITE: "Invitation",
+  REMINDER: "Reminder",
+  CLARIFY: "Clarifying question",
+  COUNTER: "Counter offer",
+  CONFIRM: "Confirmation",
+  DECLINE: "Polite no",
+  HOLD: "Hold note",
+  ESCALATION: "Escalation to manager",
+  SUMMARY: "Manager summary",
+  FILE_ERROR: "File-problem report",
+};
+
+const shortDate = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+const shortTime = (s: string) => new Date(s).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+const longDate = (s: string) => new Date(s).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+
+function since(range: Range): number {
+  const now = Date.now();
+  if (range === "today") {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+  if (range === "7d") return now - 7 * 864e5;
+  if (range === "30d") return now - 30 * 864e5;
+  return 0;
+}
+
+function escalationKind(reason: string | null): string {
+  const r = (reason ?? "").toLowerCase();
+  if (r.includes("exclusiv")) return "Exclusivity";
+  if (/reuse|ads|paid|whitelist|boost|usage/.test(r)) return "Content reuse in ads";
+  if (r.includes("deliver")) return "Email could not be delivered";
+  if (r.includes("fee check") || r.includes("guardrail")) return "Failed the fee safety check";
+  return "Other";
+}
+
+function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+const minutes = (m: number | null) => (m == null ? "-" : m < 1 ? "<1 min" : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
 
 export function Dashboard() {
-  const [runs, setRuns] = useState<RunRow[] | null>(null);
+  const router = useRouter();
+  const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("ALL");
+  const [loading, setLoading] = useState(false);
+  const [range, setRange] = useState<Range>("all");
+  const [campaign, setCampaign] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState("ALL");
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const r = await fetch("/api/runs?limit=200");
+      const r = await fetch("/api/dashboard");
       const b = await r.json();
       if (!r.ok) throw new Error(b.message ?? `HTTP ${r.status}`);
-      setRuns(b.runs);
+      setData(b);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     load();
-    const t = setInterval(load, POLL_MS);
+    const t = setInterval(load, 15000);
     return () => clearInterval(t);
   }, [load]);
 
-  const totals = useMemo(() => {
-    const ok = (runs ?? []).filter((r) => r.status !== "REJECTED");
-    const sum = (k: keyof RunRow) => ok.reduce((a, r) => a + Number(r[k] ?? 0), 0);
-    return {
-      runs: runs?.length ?? 0,
-      rejected: (runs ?? []).filter((r) => r.status === "REJECTED").length,
-      invitations: sum("invitations"),
-      open: sum("open"),
-      confirmed: sum("confirmed"),
-      declined: sum("declined"),
-      no_response: sum("no_response"),
-      escalated: sum("escalated"),
-      agreed: sum("agreed_total"),
-    };
-  }, [runs]);
+  const campaigns = useMemo(() => [...new Set((data?.invitations ?? []).map((i) => i.campaign))].sort(), [data]);
 
-  const shown = (runs ?? []).filter((r) => filter === "ALL" || r.status === filter);
+  const view = useMemo(() => {
+    if (!data) return null;
+    const from = since(range);
+    const inRange = (d: string) => new Date(d).getTime() >= from;
+    const invs = data.invitations.filter((i) => inRange(i.run_created_at) && (campaign === "ALL" || i.campaign === campaign));
+    const runIdsWithInvs = new Set(invs.map((i) => i.run_id));
+    const runs = data.runs
+      .filter((r) => inRange(r.created_at))
+      .filter((r) => (campaign === "ALL" ? true : runIdsWithInvs.has(r.id)))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const goodRuns = runs.filter((r) => r.status !== "REJECTED");
+    const runIds = new Set(runs.map((r) => r.id));
+    const emails = data.emails.filter((e) => runIds.has(e.run_id));
+
+    const count = (o: string | null) => invs.filter((i) => i.outcome === o).length;
+    const outcomes = {
+      CONFIRMED: count("CONFIRMED"),
+      ESCALATED: count("ESCALATED"),
+      NO_RESPONSE: count("NO_RESPONSE"),
+      DECLINED: count("DECLINED"),
+      OPEN: count(null),
+    };
+    const closed = invs.length - outcomes.OPEN;
+    const confirmed = invs.filter((i) => i.outcome === "CONFIRMED" && i.agreed_fee != null);
+    const agreed = confirmed.reduce((a, i) => a + (i.agreed_fee ?? 0), 0);
+    const headroom = confirmed.reduce((a, i) => a + (i.max_fee - (i.agreed_fee ?? 0)), 0);
+    const atStandard = confirmed.filter((i) => i.agreed_fee! <= i.standard_fee).length;
+    const replied = invs.filter((i) => i.replied).length;
+    const closeMins = invs.filter((i) => i.closed_at).map((i) => (new Date(i.closed_at!).getTime() - new Date(i.run_created_at).getTime()) / 60000);
+
+    const perRun = new Map<string, Inv[]>();
+    for (const i of invs) perRun.set(i.run_id, [...(perRun.get(i.run_id) ?? []), i]);
+
+    return { runs, goodRuns, invs, emails, outcomes, closed, confirmed, agreed, headroom, atStandard, replied, closeMins, perRun };
+  }, [data, range, campaign]);
+
+  if (error && !data) return <p className="alert alert-bad">{error}</p>;
+  if (!data || !view) return <p className="muted">Loading the dashboard...</p>;
+
+  const v = view;
+  const sameDay = new Set(v.goodRuns.map((r) => shortDate(r.created_at))).size === 1;
+  const runLabel = (r: RunRow) => (sameDay ? shortTime(r.created_at) : v.goodRuns.length > 8 ? shortDate(r.created_at) : `${shortDate(r.created_at)} ${shortTime(r.created_at)}`);
+
+  /* ---- chart data ---- */
+  const outcomeParts = OUTCOME_SERIES.map((s) => ({ ...s, value: v.outcomes[s.key as keyof typeof v.outcomes] })).filter((p) => p.key !== "OPEN" || p.value > 0);
+
+  const perRunColumns: Column[] = v.goodRuns.map((r) => {
+    const list = v.perRun.get(r.id) ?? [];
+    const c = (o: string | null) => list.filter((i) => i.outcome === o).length;
+    return {
+      key: r.id,
+      label: runLabel(r),
+      title: `${r.source_filename ?? "Run"} · ${longDate(r.created_at)}`,
+      values: { CONFIRMED: c("CONFIRMED"), ESCALATED: c("ESCALATED"), NO_RESPONSE: c("NO_RESPONSE"), DECLINED: c("DECLINED"), OPEN: c(null) },
+      note: "Click to open this run",
+      onClick: () => router.push(`/runs/${r.id}`),
+    };
+  });
+  const runSeries = OUTCOME_SERIES.filter((s) => s.key !== "OPEN" || v.outcomes.OPEN > 0);
+
+  const ruleCounts = new Map<string, number>();
+  for (const i of v.invs) if (i.outcome && i.rule) ruleCounts.set(i.rule, (ruleCounts.get(i.rule) ?? 0) + 1);
+  const ruleOrder = ["D3", "D4", "D5", "D2", "T_DELIVERY_FAILED", "D13", "T_HARD_STOP", "D1", "D7", "D8", "D10"];
+  const ruleRows: HBarRow[] = [...ruleCounts.entries()]
+    .sort((a, b) => (ruleOrder.indexOf(a[0]) + 99) % 99 - ((ruleOrder.indexOf(b[0]) + 99) % 99) || b[1] - a[1])
+    .map(([rule, n]) => {
+      const sample = v.invs.find((i) => i.rule === rule);
+      const outcome = RULES[rule]?.outcome || sample?.outcome || "";
+      return { key: rule, label: `${rule.replace("T_", "")} · ${RULES[rule]?.label ?? rule}`, value: n, color: COLOR[outcome] ?? "var(--seq-2)", tag: outcome.replace("_", " ").toLowerCase() || "count", hint: sample?.reason ? `e.g. "${sample.reason}"` : undefined };
+    });
+
+  const negotiated = v.invs.filter((i) => i.counter_count > 0 || i.clarification_count > 0).length;
+  const funnel: HBarRow[] = [
+    { key: "inv", label: "Invited", value: v.invs.length, color: "var(--seq-1)", hint: "Every invitation sent at the standard fee" },
+    { key: "rep", label: "Replied", value: v.replied, color: "var(--seq-2)", hint: "Creator wrote back at least once" },
+    { key: "neg", label: "Needed a follow-up", value: negotiated, color: "var(--seq-3)", hint: "A counter offer or a clarifying question was sent" },
+    { key: "con", label: "Confirmed", value: v.outcomes.CONFIRMED, color: "var(--seq-4)", hint: "Agreed a fee at or below max" },
+  ];
+
+  const feeRows = [...v.confirmed]
+    .sort((a, b) => b.run_created_at.localeCompare(a.run_created_at) || a.invite_id.localeCompare(b.invite_id))
+    .slice(0, 14)
+    .map((i) => ({ key: `${i.run_id}:${i.invite_id}`, label: i.creator_name, sub: `${i.invite_id} · ${shortDate(i.run_created_at)}`, standard: i.standard_fee, max: i.max_fee, agreed: i.agreed_fee! }));
+
+  let cumulative = 0;
+  const feeLine = v.goodRuns.map((r) => {
+    const fees = (v.perRun.get(r.id) ?? []).filter((i) => i.outcome === "CONFIRMED").reduce((a, i) => a + (i.agreed_fee ?? 0), 0);
+    cumulative += fees;
+    return {
+      key: r.id,
+      label: runLabel(r),
+      title: `${r.source_filename ?? "Run"} · ${longDate(r.created_at)}`,
+      value: cumulative,
+      extra: [{ label: "This run", value: fmtInr(fees) }],
+    };
+  });
+
+  const BINS: [string, number][] = [["< 1 min", 1], ["1–5 min", 5], ["5–15 min", 15], ["15–30 min", 30], ["30–60 min", 60], ["1–2 h", 120], ["> 2 h", Infinity]];
+  const binCounts = BINS.map(([label, hi], k) => ({ label, n: v.closeMins.filter((m) => m < hi && (k === 0 || m >= BINS[k - 1][1])).length }));
+  const closeColumns: Column[] = binCounts.map((b) => ({ key: b.label, label: b.label, title: `Closed ${b.label} after upload`, values: { n: b.n } }));
+  const medianClose = median(v.closeMins);
+
+  const byKind = new Map<string, number>();
+  for (const e of v.emails) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.n);
+  const totalEmails = [...byKind.values()].reduce((a, b) => a + b, 0);
+  const failedEmails = v.emails.filter((e) => e.status === "FAILED").reduce((a, e) => a + e.n, 0);
+  const emailRows: HBarRow[] = Object.keys(EMAIL_LABELS)
+    .filter((k) => byKind.get(k))
+    .map((k) => ({ key: k, label: EMAIL_LABELS[k], value: byKind.get(k)!, tag: "emails" }));
+
+  const escRows = new Map<string, number>();
+  for (const i of v.invs.filter((i) => i.outcome === "ESCALATED")) {
+    const k = escalationKind(i.reason);
+    escRows.set(k, (escRows.get(k) ?? 0) + 1);
+  }
+  const escalationRows: HBarRow[] = [...escRows.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: k, label: k, value: n, color: "var(--o-escalated)", tag: "escalations" }));
+
+  const sparkRuns = v.goodRuns.slice(-12);
+  const runInvs = (r: RunRow) => v.perRun.get(r.id) ?? [];
+  const rateOf = (list: Inv[]) => {
+    const c = list.filter((i) => i.outcome).length;
+    return c ? (list.filter((i) => i.outcome === "CONFIRMED").length / c) * 100 : 0;
+  };
+
+  const shownRuns = [...v.runs].reverse().filter((r) => statusFilter === "ALL" || r.status === statusFilter);
 
   return (
-    <>
-      <section className="panel">
-        <div className="row-between">
-          <div>
-            <h1 className="run-title">Dashboard</h1>
-            <div className="muted small">Every workbook uploaded so far. Click a run to open its board.</div>
-          </div>
-          <Link href="/" className="btn">
-            Upload a workbook
-          </Link>
-        </div>
-        <div className="stats">
-          <div className="stat">
-            <div className="stat-n">{totals.runs}</div>
-            <div className="stat-l">runs ({totals.rejected} rejected)</div>
-          </div>
-          <div className="stat">
-            <div className="stat-n">{totals.invitations}</div>
-            <div className="stat-l">invitations</div>
-          </div>
-          <div className="stat stat-confirmed">
-            <div className="stat-n">{totals.confirmed}</div>
-            <div className="stat-l">confirmed</div>
-          </div>
-          <div className="stat stat-declined">
-            <div className="stat-n">{totals.declined}</div>
-            <div className="stat-l">declined</div>
-          </div>
-          <div className="stat stat-no_response">
-            <div className="stat-n">{totals.no_response}</div>
-            <div className="stat-l">no response</div>
-          </div>
-          <div className="stat stat-escalated">
-            <div className="stat-n">{totals.escalated}</div>
-            <div className="stat-l">escalated</div>
-          </div>
-          <div className="stat">
-            <div className="stat-n">{totals.open}</div>
-            <div className="stat-l">still open</div>
-          </div>
-          <div className="stat">
-            <div className="stat-n">{inr(totals.agreed)}</div>
-            <div className="stat-l">agreed fees</div>
+    <div className={loading && data ? "" : undefined}>
+      <div className="dash-head">
+        <div>
+          <span className="eyebrow">Dashboard</span>
+          <h1>Creator outreach at a glance</h1>
+          <div className="muted small">
+            {fmtInt(v.runs.length)} upload{v.runs.length === 1 ? "" : "s"} · {fmtInt(v.invs.length)} invitations · updated {shortTime(data.generated_at)}
           </div>
         </div>
-      </section>
+        <Link href="/" className="btn">
+          Upload a workbook
+        </Link>
+      </div>
 
-      <section className="panel">
-        <div className="row-between">
-          <h2>Runs</h2>
-          <div className="tabs tabs-inline">
-            {(["ALL", "RUNNING", "COMPLETE", "REJECTED"] as const).map((f) => (
-              <button key={f} className={`tab ${filter === f ? "tab-on" : ""}`} onClick={() => setFilter(f)}>
-                {f === "ALL" ? "All" : f.charAt(0) + f.slice(1).toLowerCase()}
-              </button>
-            ))}
-          </div>
+      <div className="filters" role="group" aria-label="Filters">
+        <div className="seg" role="group" aria-label="Date range">
+          {RANGES.map((r) => (
+            <button key={r.key} aria-pressed={range === r.key} onClick={() => setRange(r.key)}>
+              {r.label}
+            </button>
+          ))}
         </div>
-        {error && <p className="alert alert-bad small">{error}</p>}
-        {!runs && !error && <p className="muted small">Loading...</p>}
-        {runs && shown.length === 0 && (
-          <p className="muted small">{runs.length === 0 ? "No runs yet. Upload a workbook to start one." : "No runs match this filter."}</p>
-        )}
-        {shown.length > 0 && (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Started</th>
-                  <th>File</th>
-                  <th>Status</th>
-                  <th className="num">Invites</th>
-                  <th className="num">Confirmed</th>
-                  <th className="num">Declined</th>
-                  <th className="num">No response</th>
-                  <th className="num">Escalated</th>
-                  <th className="num">Open</th>
-                  <th className="num">Agreed fees</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r) => {
-                  const rejected = r.status === "REJECTED";
-                  const cell = (n: number) => (rejected ? "-" : n);
-                  return (
-                    <tr key={r.id}>
-                      <td className="nowrap">
-                        <Link href={`/runs/${r.id}`}>{new Date(r.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</Link>
-                      </td>
-                      <td>
-                        <Link href={`/runs/${r.id}`}>{r.source_filename ?? "workbook"}</Link>
-                      </td>
-                      <td>
-                        <span className={`pill pill-${r.status.toLowerCase()}`}>{r.status}</span>
-                      </td>
-                      <td className="num">{cell(r.invitations)}</td>
-                      <td className="num c-ok">{cell(r.confirmed)}</td>
-                      <td className="num c-bad">{cell(r.declined)}</td>
-                      <td className="num">{cell(r.no_response)}</td>
-                      <td className="num c-warn">{cell(r.escalated)}</td>
-                      <td className="num">{cell(r.open)}</td>
-                      <td className="num nowrap">{rejected ? "-" : inr(r.agreed_total)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+        <select className="select" value={campaign} onChange={(e) => setCampaign(e.target.value)} aria-label="Campaign">
+          <option value="ALL">All campaigns</option>
+          {campaigns.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        {error && <span className="small c-bad">Refresh failed: {error}</span>}
+      </div>
 
-      <Rubric />
-    </>
+      <div className={loading ? "" : undefined}>
+        <div className="kpis">
+          <Kpi label="Invitations sent" value={fmtInt(v.invs.length)} sub={`${fmtInt(v.goodRuns.length)} runs · ${fmtInt(v.outcomes.OPEN)} still open`} spark={sparkRuns.map((r) => runInvs(r).length)} />
+          <Kpi label="Confirmation rate" value={pct(v.outcomes.CONFIRMED, v.closed)} sub={`${fmtInt(v.outcomes.CONFIRMED)} of ${fmtInt(v.closed)} closed`} spark={sparkRuns.map((r) => rateOf(runInvs(r)))} color="var(--o-confirmed)" />
+          <Kpi label="Agreed fees" value={fmtInrCompact(v.agreed)} sub={v.confirmed.length ? `avg ${fmtInr(v.agreed / v.confirmed.length)} per creator` : "no confirmations yet"} spark={sparkRuns.map((r) => runInvs(r).filter((i) => i.outcome === "CONFIRMED").reduce((a, i) => a + (i.agreed_fee ?? 0), 0))} />
+          <Kpi label="Budget kept under max" value={fmtInrCompact(v.headroom)} sub={`${fmtInt(v.atStandard)} of ${fmtInt(v.confirmed.length)} at or below standard`} />
+          <Kpi label="Reply rate" value={pct(v.replied, v.invs.length)} sub={`${fmtInt(v.replied)} creators replied`} spark={sparkRuns.map((r) => { const l = runInvs(r); return l.length ? (l.filter((i) => i.replied).length / l.length) * 100 : 0; })} />
+          <Kpi label="Median time to close" value={minutes(medianClose)} sub="from upload to final outcome" />
+        </div>
+
+        <div className="chart-grid">
+          <ChartCard
+            span={12}
+            title="Outcome mix"
+            sub={`Where all ${fmtInt(v.invs.length)} invitations ended up`}
+            table={{ head: ["Outcome", "Invitations", "Share"], rows: outcomeParts.map((p) => [p.label, p.value, pct(p.value, v.invs.length)]), numeric: [false, true, true] }}
+          >
+            {v.invs.length ? <SegmentedBar parts={outcomeParts} tall /> : <EmptyMsg />}
+          </ChartCard>
+
+          <ChartCard
+            span={8}
+            title="Outcomes per run"
+            sub="Each column is one uploaded workbook. Click a column to open that run."
+            table={{
+              head: ["Run", "Confirmed", "Escalated", "No response", "Declined", "Open"],
+              rows: perRunColumns.map((c) => [c.title ?? c.label, c.values.CONFIRMED, c.values.ESCALATED, c.values.NO_RESPONSE, c.values.DECLINED, c.values.OPEN]),
+              numeric: [false, true, true, true, true, true],
+            }}
+          >
+            <Columns columns={perRunColumns} series={runSeries} height={260} />
+          </ChartCard>
+
+          <ChartCard
+            span={4}
+            title="Why invitations closed"
+            sub="The rule that decided each outcome"
+            table={{ head: ["Rule", "Invitations"], rows: ruleRows.map((r) => [r.label, r.value]), numeric: [false, true] }}
+          >
+            <HBars rows={ruleRows} total={v.closed} />
+          </ChartCard>
+
+          <ChartCard
+            span={6}
+            title="Negotiation funnel"
+            sub="How far invitations got, as a share of all invited"
+            table={{ head: ["Stage", "Invitations", "Share of invited"], rows: funnel.map((f) => [f.label, f.value, pct(f.value, v.invs.length)]), numeric: [false, true, true] }}
+          >
+            <HBars rows={funnel} total={v.invs.length} />
+          </ChartCard>
+
+          <ChartCard
+            span={6}
+            title="Agreed fee vs the approved range"
+            sub={`Latest ${feeRows.length} confirmations: dot is the agreed fee, bar runs standard → max`}
+            table={{ head: ["Creator", "Invite", "Standard", "Agreed", "Max"], rows: feeRows.map((f) => [f.label, f.sub ?? "", fmtInr(f.standard), fmtInr(f.agreed), fmtInr(f.max)]), numeric: [false, false, true, true, true] }}
+          >
+            <FeeRanges rows={feeRows} />
+          </ChartCard>
+
+          <ChartCard
+            span={6}
+            title="Agreed fees over time"
+            sub="Running total of confirmed fees, run by run"
+            table={{ head: ["Run", "Running total"], rows: feeLine.map((p) => [p.title ?? p.label, fmtInr(p.value)]), numeric: [false, true] }}
+          >
+            <LineArea points={feeLine} format={fmtInr} name="Agreed so far" color="var(--o-confirmed)" />
+          </ChartCard>
+
+          <ChartCard
+            span={6}
+            title="Time to close"
+            sub={`From upload to final outcome · median ${minutes(medianClose)} · the limit is 2 hours`}
+            table={{ head: ["Closed after", "Invitations"], rows: binCounts.map((b) => [b.label, b.n]), numeric: [false, true] }}
+          >
+            {v.closeMins.length ? <Columns columns={closeColumns} series={[{ key: "n", label: "Invitations", color: "var(--seq-2)" }]} height={220} /> : <EmptyMsg />}
+          </ChartCard>
+
+          <ChartCard
+            span={6}
+            title="Emails sent by type"
+            sub={`${fmtInt(totalEmails)} emails${failedEmails ? ` · ${fmtInt(failedEmails)} failed` : " · none failed"}`}
+            table={{ head: ["Email", "Sent"], rows: emailRows.map((r) => [r.label, r.value]), numeric: [false, true] }}
+          >
+            <HBars rows={emailRows} total={totalEmails} />
+          </ChartCard>
+
+          <ChartCard
+            span={6}
+            title="Why creators were escalated"
+            sub="Requests the brief doesn't cover go to the manager"
+            table={{ head: ["Reason", "Escalations"], rows: escalationRows.map((r) => [r.label, r.value]), numeric: [false, true] }}
+          >
+            {escalationRows.length ? <HBars rows={escalationRows} total={v.outcomes.ESCALATED} /> : <EmptyMsg>No escalations in this range.</EmptyMsg>}
+          </ChartCard>
+        </div>
+
+        <section className="panel">
+          <div className="row-between">
+            <h2 style={{ margin: 0 }}>All runs</h2>
+            <div className="seg" role="group" aria-label="Run status">
+              {["ALL", "RUNNING", "COMPLETE", "REJECTED"].map((f) => (
+                <button key={f} aria-pressed={statusFilter === f} onClick={() => setStatusFilter(f)}>
+                  {f === "ALL" ? "All" : f.charAt(0) + f.slice(1).toLowerCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+          {shownRuns.length === 0 ? (
+            <p className="muted small">{v.runs.length === 0 ? "No runs yet. Upload a workbook to start one." : "No runs match this filter."}</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Started</th>
+                    <th>File</th>
+                    <th>Status</th>
+                    <th style={{ minWidth: 180 }}>Outcomes</th>
+                    <th className="num">Invites</th>
+                    <th className="num">Confirmed</th>
+                    <th className="num">Declined</th>
+                    <th className="num">No resp.</th>
+                    <th className="num">Escalated</th>
+                    <th className="num">Agreed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownRuns.map((r) => {
+                    const rejected = r.status === "REJECTED";
+                    const cell = (n: number) => (rejected ? "-" : fmtInt(n));
+                    const parts = [
+                      { key: "CONFIRMED", n: r.confirmed },
+                      { key: "ESCALATED", n: r.escalated },
+                      { key: "NO_RESPONSE", n: r.no_response },
+                      { key: "DECLINED", n: r.declined },
+                      { key: "OPEN", n: r.open },
+                    ].filter((p) => p.n > 0);
+                    return (
+                      <tr key={r.id}>
+                        <td className="nowrap">
+                          <Link href={`/runs/${r.id}`}>{longDate(r.created_at)}</Link>
+                        </td>
+                        <td>{r.source_filename ?? "workbook"}</td>
+                        <td>
+                          <span className={`pill pill-${r.status.toLowerCase()}`}>{r.status}</span>
+                        </td>
+                        <td>
+                          {rejected ? (
+                            <span className="muted tiny">File rejected, nobody contacted</span>
+                          ) : (
+                            <div className="segbar" title={parts.map((p) => `${p.key.replace("_", " ").toLowerCase()} ${p.n}`).join(", ")}>
+                              {parts.map((p) => (
+                                <span key={p.key} style={{ flex: p.n, background: COLOR[p.key] }} />
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="num">{cell(r.invitations)}</td>
+                        <td className="num">{cell(r.confirmed)}</td>
+                        <td className="num">{cell(r.declined)}</td>
+                        <td className="num">{cell(r.no_response)}</td>
+                        <td className="num">{cell(r.escalated)}</td>
+                        <td className="num nowrap">{rejected ? "-" : fmtInr(r.agreed_total)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <Rubric />
+      </div>
+    </div>
   );
+}
+
+function Kpi({ label, value, sub, spark, color }: { label: string; value: string; sub?: string; spark?: number[]; color?: string }) {
+  return (
+    <div className="kpi">
+      <span className="kpi-l">{label}</span>
+      <span className="kpi-v">{value}</span>
+      {sub && <span className="kpi-sub">{sub}</span>}
+      {spark && spark.length > 1 ? <Sparkline values={spark} color={color} /> : <div style={{ height: 30 }} />}
+    </div>
+  );
+}
+
+function EmptyMsg({ children = "No invitations in this range yet." }: { children?: React.ReactNode }) {
+  return <div className="chart-empty">{children}</div>;
 }
