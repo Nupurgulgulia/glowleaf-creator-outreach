@@ -1,0 +1,49 @@
+# Every push and pull request: typecheck, the full test suite (including the invariant checker over the golden runs,
+# the 20k-case policy property test and the 41-reply classifier golden set) and a production build.
+# "Run workflow" by hand also runs the live golden run against the deployment and the demo script.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Also run the live golden run and demo against the deployment"
+        type: boolean
+        default: false
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+  live:
+    if: github.event_name == 'workflow_dispatch' && inputs.live
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APP_URL: ${{ vars.APP_URL || 'https://glowleaf-creator-outreach-rho.vercel.app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Live golden run (invariant checker over the deployed app)
+        run: E2E_BASE_URL="$APP_URL" npm run test:live
+      - name: Demo script
+        run: npm run demo -- "$APP_URL"

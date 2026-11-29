@@ -134,3 +134,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .chip:hover { border-color: var(--accent); }
 .sim-input { width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 8px; resize: vertical; }
 .alert-ok { border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 8%, var(--surface)); }
+
+/* Safety-check banner (step 8) */
+.check { margin: 12px 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
+.check summary { cursor: pointer; font-weight: 600; }
+.check ul { margin: 8px 0 0; padding-left: 20px; }
+.check-ok summary::before { content: "✓ "; color: var(--ok); }
+.check-bad { border-color: var(--bad); }
+.check-bad summary::before { content: "✕ "; color: var(--bad); }

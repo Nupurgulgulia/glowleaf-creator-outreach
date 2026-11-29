@@ -32,6 +32,19 @@ export interface MessageJson {
   time: string;
 }
 
+/** Plain-English list of what checkInvariants verifies (shown by GET /api/runs/{id}/check and on the run board). */
+export const INVARIANTS = [
+  "A rejected file emails no creator, only the file-problem report",
+  "Every creator email is tagged [INVITE_ID] and goes to the roster address",
+  "Every fee quoted is the standard fee, the max fee, or an agreed fee at or below max",
+  "At most one reminder, one clarification and one counter per invitation",
+  "Nothing is sent after an invitation closes, except its one closing note",
+  "Nothing at all is sent after an opt-out",
+  "CONFIRMED always has a fee, and no agreed fee is above max",
+  "Exactly one summary per manager, titled \"Creator outreach summary\", within 2 hours",
+  "Summary lines are exactly \"INV-001 | CONFIRMED | 12000\" and match the records",
+];
+
 const CREATOR_KINDS = new Set(["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD"]);
 const BUDGETED = ["INVITE", "REMINDER", "CLARIFY", "COUNTER"];
 const CLOSING_NOTE: Record<string, string> = { CONFIRMED: "CONFIRM", DECLINED: "DECLINE", ESCALATED: "HOLD" };

@@ -1,77 +1,164 @@
 # Glowleaf Creator Outreach
 
-Upload one Excel workbook; the app emails every invited creator, negotiates inside hard fee limits,
-escalates off-brief requests, and sends the brand manager one summary. Every invitation closes as
+Upload one Excel workbook. The app emails every invited creator, negotiates inside hard fee limits, escalates
+off-brief requests to the manager, and sends each brand manager one summary. Every invitation closes as
 CONFIRMED, DECLINED, NO_RESPONSE or ESCALATED within two hours of upload.
 
-Live app: https://glowleaf-creator-outreach-rho.vercel.app (health: `/api/health`)
+**Live app:** https://glowleaf-creator-outreach-rho.vercel.app (no login; health check at `/api/health`)
 
-Principle: plain code decides every fee and every send. The language model only reads replies.
+**Principle:** plain code decides every fee and every send. The language model only reads replies, and its answer is
+cross-checked before the code uses it.
 
-## Stack
-Next.js 16 (App Router, TypeScript) on Vercel (Singapore) · Neon Postgres (PGlite in-memory for tests and local dev) · Resend · Anthropic API · SheetJS · Vitest
-
-## Local setup
+## Quick demo
 ```bash
 npm install
-cp .env.example .env.local   # fill in values; DRY_RUN=true sends nothing
-npm run dev                   # http://localhost:3000
-npm test
+npm run demo                         # against the live app (about 1-2 minutes)
+npm run demo -- http://localhost:3000   # against `npm run dev`
 ```
+The demo uploads a broken file (expects 422 and no creator email), then 12 invitations with 20-second waits and
+replies that make every rule fire once. It prints each outcome, the exact summary email and the safety-check result,
+plus a link to the run board so you can watch it live.
 
-## Status
-- [x] Step 1: skeleton, public landing page and `GET /api/health`, deployed to Vercel from `main`
-- [x] Step 2: intake (parser, validator, 422 report, file-problem email)
-- [x] Step 3: run factory, invitations at the standard fee (DRY_RUN), outbox, upload page and run board
-- [x] Step 4: policy engine, state machine, executor (row locks, guardrail, escalation email), golden run with structured replies
-- [x] Step 5: reply cleaner, amount parser, rules + Claude classifier with cross-checks, POST /api/replies, reply simulator, 41-reply golden set
-- [x] Step 6: timers (exactly-once), tick worker, hard stop, completion detector, summary email, invariant checker, live golden run
-- [x] Step 7: real mail via Resend (retries with backoff, idempotency keys, threading headers), test-delivery mode, inbound email webhook
-- [ ] Step 8: polish, CI, demo script
+## How it behaves
+| Creator does | App does | Rule |
+|---|---|---|
+| Opts out ("stop emailing me") | Closes at once as DECLINED, marks do-not-contact, sends nothing back | D1 |
+| Asks for exclusivity or ad / content reuse | ESCALATED: `ESCALATION [INV-x]` email to the manager, optional hold note to the creator | D2 |
+| Says yes | CONFIRMED at the outstanding offer (standard fee, or max after a counter) | D3 |
+| Asks at or below the standard fee | CONFIRMED at the ask (`CONFIRM_BELOW_STANDARD_AT_ASK`) | D4 |
+| Asks above standard, at or below max | CONFIRMED at the ask | D5 |
+| Asks above max | One counter at exactly max | D6 |
+| Still above max after the counter | Polite no, DECLINED | D7 |
+| Says no | DECLINED (polite note only if a counter was made) | D8 |
+| Unclear | One clarification question | D9 |
+| Still unclear | DECLINED | D10 |
+| Auto-reply / out of office | Ignored | D11 |
+| Silent | One reminder, then NO_RESPONSE | D12, D13 |
+| Replies after closing | Logged only, nothing sent (HTTP 409) | D14 |
 
-## API (so far)
-`POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON
-`{"file_base64": "...", "filename": "...", "timing": {...}}`, or a raw .xlsx body.
+Priority when a reply says several things: opt-out > off-brief > fee > yes/no > unclear. Anything still open at the hard
+stop closes (NO_RESPONSE if never answered, otherwise DECLINED), and the summary goes out once every invitation is closed.
 
-A bad file returns HTTP 422 and emails the error list to every valid manager address in the file:
+Each manager gets exactly one email titled `Creator outreach summary` whose body is only lines like
+`INV-001 | CONFIRMED | 12000` (fee `-` unless confirmed), sorted by invitation id.
+
+## Safety
+- **Three gates on every creator email:** the policy engine only proposes fees from {standard, max, agreed ask at or below
+  max}; a guardrail re-checks the recipient, the `[INV-x]` subject tag, budgets and every fee in the text before sending;
+  database check constraints refuse a fee above max or a second reminder, clarification or counter.
+- **Exactly once:** row locks per invitation, timers claimed with `FOR UPDATE SKIP LOCKED`, a conditional update for the
+  summary, unique provider message ids for replies, and Resend idempotency keys for every send.
+- **Safety checks:** `GET /api/runs/{id}/check` runs the invariant checker over a run and its outbox and lists any broken
+  promise. The run board shows the result at the top. The same checker runs in the test suite, the live golden run and
+  the demo.
+
+## API
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/runs` | Upload the workbook: multipart (any file field), JSON `{"file_base64", "filename", "timing"}` or a raw .xlsx body. 201 with the run, or 422 with every error |
+| GET | `/api/runs` | Recent runs |
+| GET | `/api/runs/{id}` | Run status, counts, every invitation and the audit log (also advances due timers) |
+| GET | `/api/runs/{id}/outbox` | Every email sent and received, oldest first |
+| GET | `/api/runs/{id}/check` | Invariant checker: `{"ok": true, "violations": [], "checked": [...]}` |
+| POST | `/api/replies` | A creator reply: `{"invite_id", "from", "body", "subject"?, "message_id"?, "run_id"?}` |
+| POST | `/api/inbound/email` | Resend `email.received` webhook (signed) |
+| POST/GET | `/api/tick` | Advance every run with work due (for a cron service) |
+| GET | `/api/health` | Health and configuration |
+
+A bad file returns HTTP 422 and emails the error list to every valid manager address in the file. No creator is
+contacted and nothing is half-imported:
 ```json
 {"status":"REJECTED","errors":[{"code":"UNKNOWN_CREATOR","sheet":"Invitations","row":3,"field":"creator_id","message":"INV-002 refers to C009, which is not on the Creators sheet"}],"creator_emails_sent":0,"manager_notified":["manager@example.com"]}
 ```
 Error codes: `FILE_UNREADABLE`, `MISSING_SHEET`, `MISSING_COLUMN`, `EMPTY_INVITATIONS`, `UNKNOWN_CREATOR`,
-`CREATOR_NO_EMAIL`, `BAD_EMAIL`, `NO_MANAGER_EMAIL`, `DUPLICATE_ID`, `BAD_FEE`, `MAX_BELOW_STANDARD`,
-`MISSING_VALUE`, `BAD_DATE`. Request problems return 400/413 JSON (`NO_FILE`, `BAD_JSON`, `BAD_TIMING`, `FILE_TOO_LARGE`).
+`CREATOR_NO_EMAIL`, `BAD_EMAIL`, `NO_MANAGER_EMAIL`, `DUPLICATE_ID`, `BAD_FEE`, `MAX_BELOW_STANDARD`, `MISSING_VALUE`,
+`BAD_DATE`. Request problems return 400/413 JSON (`NO_FILE`, `BAD_JSON`, `BAD_TIMING`, `FILE_TOO_LARGE`).
 
-`POST /api/replies` takes `{"invite_id": "INV-001", "from": "creator@example.com", "body": "Can you do 12k?", "subject"?: "...", "message_id"?: "...", "run_id"?: "..."}`
-and returns 202 with the rule applied, 200 for a duplicate `message_id`, 404 for an unknown invitation, and 409 when the
-invitation is already closed (the reply is logged, nothing is sent). Without `ANTHROPIC_API_KEY` the rule-based classifier is used.
+`POST /api/replies` returns 202 with the rule applied, 200 for a duplicate `message_id`, 404 for an unknown invitation and
+409 when the invitation is already closed (the reply is logged, nothing is sent). It also accepts the aliases `text`,
+`message`, `sender` and `inviteId`, and finds the invitation from a `[INV-001]` subject tag or the sender's address when
+`invite_id` is missing.
+
+**Timing.** Defaults: reminder after 40 minutes of silence, close 40 minutes after the reminder (or after a counter or
+clarification), hard stop 105 minutes after upload, all inside the 2-hour deadline. For demos and tests, pass
+`timing: {"reminder_after_s": 20, "final_after_s": 20, "hard_stop_s": 180}` with the upload.
 
 ## Email
-- `DRY_RUN=true` (default) records every email in the outbox and sends nothing.
-- `DRY_RUN=false` + `RESEND_API_KEY` sends through Resend. Each send is retried up to 3 times (backoff on 429/5xx/network
-  errors) with a stable `Idempotency-Key`, so a retry never produces a second copy. A send that still fails escalates the
-  invitation to the manager instead of leaving the creator waiting.
-- Every email in a conversation carries `Message-ID`, `In-Reply-To` and `References` so it threads in the inbox.
-- **Test-delivery mode** (`MAIL_TEST_RECIPIENT`): without a verified domain Resend only delivers to the account owner, so
-  every email goes to that inbox, with "(for creator@...)" in the subject and a note at the top. The outbox and the summary
-  still show the real recipients. Unset it once a domain is verified.
+- `DRY_RUN=true` (the default) records every email in the outbox and sends nothing.
+- `DRY_RUN=false` + `RESEND_API_KEY` sends through Resend. Each send is tried up to 3 times (backoff on 429, 5xx and
+  network errors) with a stable `Idempotency-Key`, so a retry never produces a second copy. A send that still fails
+  escalates the invitation instead of leaving the creator waiting.
+- Emails in a conversation carry `Message-ID`, `In-Reply-To` and `References`, so they thread in the inbox.
+- **Test-delivery mode** (`MAIL_TEST_RECIPIENT`): without a verified domain Resend only delivers to the account owner,
+  so every email goes to that inbox, with "(for creator@...)" in the subject and a note at the top. The outbox, checks
+  and summary still use the real recipients. Unset it once a domain is verified. The live app runs in this mode.
 
 ### Replies by email
-Invitations set `Reply-To: reply+INV-001.<run8>@REPLY_DOMAIN`. Use your Resend receiving address domain
-(`<id>.resend.app`, Emails > Receiving > ... > Receiving address; no domain needed) or a verified domain.
-Add a Resend webhook for `email.received` pointing at `POST /api/inbound/email` and put its signing secret in
-`RESEND_WEBHOOK_SECRET`. The webhook verifies the signature, fetches the reply from Resend, matches it by the reply+ address
-(then subject tag, then sender) and runs it through the same path as `POST /api/replies`. Resend retries are deduplicated
-by email id. In test-delivery mode, replying from the tester inbox counts as the creator named in "(for ...)".
+Invitations set `Reply-To: reply+INV-001.<run8>@REPLY_DOMAIN`. Use your Resend receiving domain (`<id>.resend.app`,
+under Emails > Receiving > ... > Receiving address; no domain needed) or a verified domain. Add a Resend webhook for
+`email.received` pointing at `/api/inbound/email` and put its signing secret in `RESEND_WEBHOOK_SECRET`. The webhook
+checks the signature, fetches the reply from Resend, matches it by the reply+ address (then the subject tag, then the
+sender) and handles it exactly like `POST /api/replies`. Resend retries are deduplicated by email id. In test-delivery
+mode, a reply from the test inbox counts as the creator named in "(for ...)".
 
 ## Scheduling
-Timers advance whenever the app is used: every `GET /api/runs/{id}`, every run-board poll (every 3 s), every reply and every
-upload runs the due work for that run. On top of that, something should call `POST /api/tick` every minute:
+Timers advance whenever the app is used: every `GET /api/runs/{id}`, every run-board poll (every 3 s), every reply and
+every upload runs the due work for that run. On top of that, something should call `POST /api/tick` every minute:
 - **Recommended:** a free every-minute job at cron-job.org (or any cron service) calling `POST https://<app>/api/tick`.
 - **Backup:** `.github/workflows/tick.yml` calls it every 5 minutes from GitHub Actions (best effort).
-If `TICK_SECRET` is set on the server, send it as `x-tick-secret` or `Authorization: Bearer <secret>` (and add it as a
-GitHub Actions secret). Vercel Hobby cron only runs once a day, so it is not used. A tick only does work that is already
-due, so extra calls are harmless.
+
+If `TICK_SECRET` is set, send it as `x-tick-secret` or `Authorization: Bearer <secret>` (and add it as a GitHub Actions
+secret). Vercel Hobby cron only runs once a day, so it is not used. A tick only does work that is already due, so extra
+calls are harmless.
+
+## Setup
+```bash
+npm install
+cp .env.example .env.local   # everything is optional locally
+npm run dev                  # http://localhost:3000, in-memory database, DRY_RUN
+```
+
+| Variable | Needed | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Production | Postgres connection string (Neon via the Vercel integration). Unset: in-memory PGlite |
+| `DRY_RUN` | | `false` to really send (default `true`) |
+| `RESEND_API_KEY` | To send | Resend API key |
+| `MAIL_FROM` | | Sender; defaults to `Glowleaf <onboarding@resend.dev>` |
+| `MAIL_TEST_RECIPIENT` | Without a domain | Deliver every email to this inbox (test-delivery mode) |
+| `REPLY_DOMAIN` | For email replies | Receiving domain for `reply+...@` addresses |
+| `RESEND_WEBHOOK_SECRET` | For email replies | Signing secret of the `email.received` webhook |
+| `ANTHROPIC_API_KEY` | Optional | Claude classifier; without it the rule-based classifier is used |
+| `ANTHROPIC_MODEL` | | Defaults to `claude-haiku-5-5` |
+| `TICK_SECRET` | Optional | Protects `/api/tick` |
+| `CONFIRM_BELOW_STANDARD_AT_ASK` | | `true` (default): an ask below standard confirms at the ask |
+| `HOLD_NOTE_ENABLED` | | `true` (default): send the creator a short hold note when escalating |
+
+The schema is created automatically on first use (idempotent, under an advisory lock).
 
 ## Tests
-`npm test` runs everything in-process on an in-memory Postgres (PGlite). `E2E_BASE_URL=https://<app> npm run test:live`
-runs the 12-invitation golden run against a deployment with real 20-second waits and checks every invariant.
+```bash
+npm test             # everything, in-process on an in-memory Postgres
+npm run typecheck
+E2E_BASE_URL=https://glowleaf-creator-outreach-rho.vercel.app npm run test:live   # golden run against a deployment
+```
+The suite covers the intake validator, the decision table plus 20,000 random property cases for the policy engine, the
+state machine and executor, a 41-reply classifier golden set with model cross-checks, the HTTP routes, exactly-once timers
+on a fake clock, chaos checks (concurrent ticks and duplicate replies), Resend sending, retries and threading, the signed
+inbound webhook, and the invariant checker over full golden runs.
+
+**CI** (`.github/workflows/ci.yml`) runs typecheck, the full suite and a production build on every push and pull
+request. Running the workflow by hand with "live" ticked also runs the live golden run and the demo against the
+deployment.
+
+## Layout
+```
+src/lib/intake     workbook parser and all-or-nothing validator
+src/lib/core       policy engine (pure), state machine (pure), executor (one transaction per event), guardrail
+src/lib/language   reply cleaner, amount parser, rule classifier, Claude classifier with cross-checks
+src/lib/runs       run factory, outreach, timers, tick worker, completion and summary
+src/lib/mail       templates, sender (Resend, retries, test delivery), outbox (threading), manager notifier
+src/lib/inbound    Resend webhook signature check and received-email fetch
+src/lib/testing    invariant checker
+src/app            pages (upload, run board) and API routes
+scripts/demo.mjs   end-to-end demo against any deployment
+```

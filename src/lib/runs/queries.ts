@@ -97,7 +97,7 @@ export async function getOutbox(db: Db, runId: string) {
   if (!exists) return null;
   const rows = (
     await db.query<Record<string, unknown>>(
-      `SELECT id, invite_id, direction, kind, from_addr, to_addr, subject, body_text, status, error, created_at
+      `SELECT id, invite_id, direction, kind, from_addr, to_addr, subject, body_text, status, error, delivered_to, created_at
          FROM messages WHERE run_id = $1 ORDER BY created_at, id`,
       [runId],
     )
@@ -113,6 +113,7 @@ export async function getOutbox(db: Db, runId: string) {
     body: m.body_text,
     status: m.status,
     error: m.error,
+    delivered_to: m.delivered_to,
     time: iso(m.created_at),
   }));
 }

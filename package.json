@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:live": "vitest run tests/e2e"
+    "test:live": "vitest run tests/e2e",
+    "demo": "node scripts/demo.mjs"
   },
   "engines": {
     "node": ">=20"

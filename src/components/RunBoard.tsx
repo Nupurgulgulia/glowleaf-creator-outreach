@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ReplySimulator } from "./ReplySimulator";
 
@@ -59,7 +59,15 @@ interface Message {
   subject: string;
   body: string;
   status: string;
+  error?: string | null;
+  delivered_to?: string | null;
   time: string;
+}
+
+interface CheckResult {
+  ok: boolean;
+  violations: string[];
+  checked: string[];
 }
 
 const POLL_MS = 3000;
@@ -94,6 +102,8 @@ export function RunBoard({ runId }: { runId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"board" | "outbox" | "audit">("board");
   const [selected, setSelected] = useState<string | null>(null);
+  const [check, setCheck] = useState<CheckResult | null>(null);
+  const polls = useRef(0);
 
   const load = useCallback(async () => {
     try {
@@ -106,6 +116,11 @@ export function RunBoard({ runId }: { runId: string }) {
       setRun(rb);
       setError(null);
       if (o.ok) setMessages((await o.json()).messages ?? []);
+      // The invariant check is heavier, so refresh it every few polls (and always once the run is finished).
+      if (polls.current++ % 4 === 0 || rb.status !== "RUNNING") {
+        const c = await fetch(`/api/runs/${runId}/check`);
+        if (c.ok) setCheck(await c.json());
+      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -133,6 +148,7 @@ export function RunBoard({ runId }: { runId: string }) {
     return (
       <>
         <BoardHeader run={run} />
+        <CheckBanner check={check} />
         <div className="alert alert-bad">
           <strong>This upload was rejected. No creator was contacted.</strong>
           <table className="table">
@@ -157,6 +173,7 @@ export function RunBoard({ runId }: { runId: string }) {
   return (
     <>
       <BoardHeader run={run} />
+      <CheckBanner check={check} />
 
       <div className="tabs">
         {(["board", "outbox", "audit"] as const).map((t) => (
@@ -209,6 +226,31 @@ export function RunBoard({ runId }: { runId: string }) {
   );
 }
 
+function CheckBanner({ check }: { check: CheckResult | null }) {
+  if (!check) return null;
+  return (
+    <details className={`check ${check.ok ? "check-ok" : "check-bad"}`}>
+      <summary>
+        {check.ok
+          ? `All ${check.checked.length} safety checks hold for this run`
+          : `${check.violations.length} safety check failure${check.violations.length === 1 ? "" : "s"}`}
+      </summary>
+      {check.violations.length > 0 && (
+        <ul className="small">
+          {check.violations.map((v) => (
+            <li key={v}>{v}</li>
+          ))}
+        </ul>
+      )}
+      <ul className="small muted">
+        {check.checked.map((c) => (
+          <li key={c}>{c}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function BoardHeader({ run }: { run: RunView }) {
   const order = ["OPEN", "CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
   return (
@@ -235,9 +277,9 @@ function BoardHeader({ run }: { run: RunView }) {
           ))}
           <div className="stat">
             <div className="stat-n">
-              <Countdown to={run.hard_stop_at} />
+              {run.status === "RUNNING" ? <Countdown to={run.hard_stop_at} /> : "all closed"}
             </div>
-            <div className="stat-l">to hard stop</div>
+            <div className="stat-l">{run.status === "RUNNING" ? "to hard stop" : "hard stop not needed"}</div>
           </div>
           <div className="stat">
             <div className="stat-n">{run.summary_sent_at ? time(run.summary_sent_at) : "pending"}</div>
@@ -309,10 +351,16 @@ function MessageList({ messages }: { messages: Message[] }) {
               <td>
                 <code>{m.kind}</code>
               </td>
-              <td>{m.direction === "IN" ? m.from : m.to}</td>
+              <td>
+                {m.direction === "IN" ? m.from : m.to}
+                {m.delivered_to && m.direction === "OUT" && m.delivered_to.toLowerCase() !== (m.to ?? "").toLowerCase() && (
+                  <div className="muted small">test copy to {m.delivered_to}</div>
+                )}
+              </td>
               <td>{m.subject}</td>
               <td>
                 <span className={`pill pill-${m.status.toLowerCase()}`}>{m.status}</span>
+                {m.error && <div className="small muted">{m.error}</div>}
               </td>
             </tr>
           ))}
