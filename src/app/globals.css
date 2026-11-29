@@ -343,7 +343,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .email-preview { display: grid; gap: 8px; margin-top: 4px; }
 .seg-sm { justify-self: start; }
 .seg-sm button { font-size: 12px; padding: 3px 9px; }
-.email-frame { width: 100%; border: 1px solid var(--border); border-radius: 12px; background: #f4f3ef; display: block; }
+.email-frame { width: 100%; border: 1px solid var(--border); border-radius: 12px; background: #0b0a0f; display: block; }
 .bubble-out .email-preview { margin-top: 6px; }
 .mail-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px); gap: 16px; align-items: start; }
 @media (max-width: 1000px) { .mail-split { grid-template-columns: 1fr; } }

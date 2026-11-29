@@ -81,6 +81,14 @@ describe("HTML emails", () => {
     expect(html).toContain("ESCALATION [INV-004]");
   });
 
+  it("confirmation shows the agreed fee as the headline number, and only that fee", () => {
+    const m = composeConfirm({ ...slots, fee: 12000 });
+    const html = renderEmailHtml(m);
+    expect(html).toContain("&#8377;12,000");
+    expect(html).toContain("Agreed fee");
+    expect(html).not.toMatch(/&#8377;(?!12,000)/);
+  });
+
   it("summary HTML holds only the summary lines, word for word", () => {
     const m = composeSummary([
       { invite_id: "INV-002", outcome: "DECLINED", agreed_fee: null },
@@ -88,7 +96,8 @@ describe("HTML emails", () => {
     ]);
     const html = renderEmailHtml(m);
     const body = html.slice(html.indexOf("<body"));
-    const visible = strip(body.replace(/<td style="padding:16px 8px 0[\s\S]*?<\/td>/, "")).replace(/✿|Glowleaf/g, "").trim();
+    // Ignore the brand header and the footer; everything else visible must be exactly the summary lines.
+    const visible = strip(body.replace(/<!--BRAND-->[\s\S]*?<!--\/BRAND-->/, "").replace(/<td style="padding:18px 8px 0[\s\S]*?<\/td>/, "")).trim();
     expect(visible.replace(/\s*\|\s*/g, " | ")).toBe("INV-001 | CONFIRMED | 12000 INV-002 | DECLINED | -");
   });
 
@@ -112,7 +121,7 @@ describe("HTML emails", () => {
     const m = composeInvite({ ...slots, fee: 10000 });
     const copy = deliveredCopy({ ...m, to: "riya@example.com", html: renderEmailHtml(m), replyTo: "reply+INV-001@x.resend.app" });
     expect(copy.to).toBe("tester@example.org");
-    expect(copy.html).toContain("Test delivery.");
+    expect(copy.html).toContain("Test delivery");
     expect(copy.html).toContain("riya@example.com");
     if (prev === undefined) delete process.env.MAIL_TEST_RECIPIENT;
     else process.env.MAIL_TEST_RECIPIENT = prev;
