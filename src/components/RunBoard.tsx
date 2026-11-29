@@ -1,0 +1,350 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+
+interface Invitation {
+  invite_id: string;
+  creator_id: string;
+  creator_name: string;
+  creator_email: string;
+  product: string;
+  deliverables: string;
+  post_deadline: string;
+  manager_email: string;
+  stage: string;
+  outcome: string | null;
+  agreed_fee: number | null;
+  offered_fee: number | null;
+  standard_fee: number;
+  max_fee: number;
+  reminder_count: number;
+  clarification_count: number;
+  counter_count: number;
+  do_not_contact: boolean;
+  escalation_reason: string | null;
+}
+
+interface EventRow {
+  id: number;
+  invite_id: string | null;
+  at: string;
+  type: string;
+  rule: string | null;
+  payload: Record<string, unknown>;
+}
+
+interface RunView {
+  run_id: string;
+  status: string;
+  created_at: string;
+  deadline_at: string | null;
+  hard_stop_at: string | null;
+  summary_sent_at: string | null;
+  source_filename: string | null;
+  errors: { code: string; sheet: string | null; row: number | null; field: string | null; message: string }[] | null;
+  counts: Record<string, number>;
+  invitations: Invitation[];
+  events: EventRow[];
+}
+
+interface Message {
+  id: number;
+  invite_id: string | null;
+  direction: "IN" | "OUT";
+  kind: string;
+  to: string;
+  from: string;
+  subject: string;
+  body: string;
+  status: string;
+  time: string;
+}
+
+const POLL_MS = 3000;
+const inr = (n: number | null) => (n == null ? "-" : `₹${n.toLocaleString("en-IN")}`);
+const time = (s: string) => new Date(s).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+function statusOf(i: Invitation): string {
+  return i.outcome ?? i.stage;
+}
+
+function Countdown({ to }: { to: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!to) return <>-</>;
+  const ms = new Date(to).getTime() - now;
+  if (ms <= 0) return <>passed</>;
+  const m = Math.floor(ms / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  return (
+    <>
+      {m}m {s.toString().padStart(2, "0")}s
+    </>
+  );
+}
+
+export function RunBoard({ runId }: { runId: string }) {
+  const [run, setRun] = useState<RunView | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"board" | "outbox" | "audit">("board");
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [r, o] = await Promise.all([fetch(`/api/runs/${runId}`), fetch(`/api/runs/${runId}/outbox`)]);
+      const rb = await r.json();
+      if (!r.ok) {
+        setError(rb.message ?? `HTTP ${r.status}`);
+        return;
+      }
+      setRun(rb);
+      setError(null);
+      if (o.ok) setMessages((await o.json()).messages ?? []);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [runId]);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, POLL_MS);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const sel = useMemo(() => run?.invitations.find((i) => i.invite_id === selected) ?? null, [run, selected]);
+
+  if (error && !run) {
+    return (
+      <div className="panel">
+        <p className="alert alert-bad">{error}</p>
+        <Link href="/">Back to upload</Link>
+      </div>
+    );
+  }
+  if (!run) return <p className="muted">Loading run...</p>;
+
+  if (run.status === "REJECTED") {
+    return (
+      <>
+        <BoardHeader run={run} />
+        <div className="alert alert-bad">
+          <strong>This upload was rejected. No creator was contacted.</strong>
+          <table className="table">
+            <tbody>
+              {(run.errors ?? []).map((e, i) => (
+                <tr key={i}>
+                  <td>
+                    <code>{e.code}</code>
+                  </td>
+                  <td className="nowrap">{[e.sheet, e.row !== null ? `row ${e.row}` : null, e.field].filter(Boolean).join(" · ") || "file"}</td>
+                  <td>{e.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <MessageList messages={messages} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <BoardHeader run={run} />
+
+      <div className="tabs">
+        {(["board", "outbox", "audit"] as const).map((t) => (
+          <button key={t} className={`tab ${tab === t ? "tab-on" : ""}`} onClick={() => setTab(t)}>
+            {t === "board" ? `Invitations (${run.invitations.length})` : t === "outbox" ? `Emails (${messages.length})` : `Audit log (${run.events.length})`}
+          </button>
+        ))}
+      </div>
+
+      {tab === "board" && (
+        <div className="board">
+          <div className="cards">
+            {run.invitations.map((i) => (
+              <button key={i.invite_id} className={`inv-card ${selected === i.invite_id ? "inv-card-on" : ""}`} onClick={() => setSelected(i.invite_id)}>
+                <div className="row-between">
+                  <strong>{i.invite_id}</strong>
+                  <span className={`pill pill-${statusOf(i).toLowerCase()}`}>{statusOf(i).replace(/_/g, " ")}</span>
+                </div>
+                <div className="inv-name">{i.creator_name}</div>
+                <div className="muted small">{i.product}</div>
+                <div className="fee-row small">
+                  <span>Std {inr(i.standard_fee)}</span>
+                  <span>Max {inr(i.max_fee)}</span>
+                  <span>{i.agreed_fee != null ? <strong>Agreed {inr(i.agreed_fee)}</strong> : `Offered ${inr(i.offered_fee)}`}</span>
+                </div>
+                <div className="counters small muted">
+                  reminder {i.reminder_count}/1 · clarify {i.clarification_count}/1 · counter {i.counter_count}/1
+                  {i.do_not_contact && <span className="dnc"> · do not contact</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <aside className="detail">
+            {sel ? (
+              <InvitationDetail inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)} />
+            ) : (
+              <p className="muted small">Select an invitation to see its email thread and timeline.</p>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {tab === "outbox" && <MessageList messages={messages} />}
+      {tab === "audit" && <AuditLog events={run.events} />}
+    </>
+  );
+}
+
+function BoardHeader({ run }: { run: RunView }) {
+  const order = ["OPEN", "CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
+  return (
+    <section className="panel">
+      <div className="row-between">
+        <div>
+          <Link href="/" className="small">
+            ← All runs
+          </Link>
+          <h1 className="run-title">{run.source_filename ?? "Campaign run"}</h1>
+          <div className="muted small">
+            Run {run.run_id.slice(0, 8)} · started {new Date(run.created_at).toLocaleString("en-IN")}
+          </div>
+        </div>
+        <span className={`pill pill-lg pill-${run.status.toLowerCase()}`}>{run.status}</span>
+      </div>
+      {run.status !== "REJECTED" && (
+        <div className="stats">
+          {order.map((k) => (
+            <div key={k} className={`stat stat-${k.toLowerCase()}`}>
+              <div className="stat-n">{run.counts[k] ?? 0}</div>
+              <div className="stat-l">{k.replace("_", " ")}</div>
+            </div>
+          ))}
+          <div className="stat">
+            <div className="stat-n">
+              <Countdown to={run.hard_stop_at} />
+            </div>
+            <div className="stat-l">to hard stop</div>
+          </div>
+          <div className="stat">
+            <div className="stat-n">{run.summary_sent_at ? time(run.summary_sent_at) : "pending"}</div>
+            <div className="stat-l">summary email</div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function InvitationDetail({ inv, events, messages }: { inv: Invitation; events: EventRow[]; messages: Message[] }) {
+  return (
+    <div>
+      <h3>
+        {inv.invite_id} · {inv.creator_name}
+      </h3>
+      <div className="muted small">
+        {inv.creator_email} · {inv.deliverables} · post by {inv.post_deadline}
+      </div>
+      {inv.escalation_reason && <p className="alert alert-warn small">{inv.escalation_reason}</p>}
+
+      <h4>Email thread</h4>
+      {messages.length === 0 && <p className="muted small">No emails yet.</p>}
+      {messages.map((m) => (
+        <div key={m.id} className={`bubble ${m.direction === "IN" ? "bubble-in" : "bubble-out"}`}>
+          <div className="small muted">
+            {m.direction === "IN" ? `From ${m.from}` : `To ${m.to}`} · {m.kind} · {time(m.time)}
+          </div>
+          <div className="bubble-subject">{m.subject}</div>
+          <pre className="bubble-body">{m.body}</pre>
+        </div>
+      ))}
+
+      <h4>Timeline</h4>
+      <ol className="timeline">
+        {events.map((e) => (
+          <li key={e.id}>
+            <span className="muted small">{time(e.at)}</span> <strong>{e.type.replace(/_/g, " ")}</strong>
+            {e.rule && <span className="rule">{e.rule}</span>}
+            {typeof e.payload?.reason === "string" && <div className="small muted">{e.payload.reason}</div>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function MessageList({ messages }: { messages: Message[] }) {
+  if (messages.length === 0) return <p className="muted small">No emails yet.</p>;
+  return (
+    <div className="panel">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Dir</th>
+            <th>Kind</th>
+            <th>To / from</th>
+            <th>Subject</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {messages.map((m) => (
+            <tr key={m.id} title={m.body}>
+              <td className="nowrap">{time(m.time)}</td>
+              <td>{m.direction}</td>
+              <td>
+                <code>{m.kind}</code>
+              </td>
+              <td>{m.direction === "IN" ? m.from : m.to}</td>
+              <td>{m.subject}</td>
+              <td>
+                <span className={`pill pill-${m.status.toLowerCase()}`}>{m.status}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AuditLog({ events }: { events: EventRow[] }) {
+  return (
+    <div className="panel">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Invite</th>
+            <th>Event</th>
+            <th>Rule</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((e) => (
+            <tr key={e.id}>
+              <td className="nowrap">{time(e.at)}</td>
+              <td>{e.invite_id ?? "run"}</td>
+              <td>{e.type}</td>
+              <td>{e.rule ?? ""}</td>
+              <td>
+                <code className="small">{JSON.stringify(e.payload)}</code>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

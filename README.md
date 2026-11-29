@@ -9,7 +9,7 @@ Live app: https://glowleaf-creator-outreach-rho.vercel.app (health: `/api/health
 Principle: plain code decides every fee and every send. The language model only reads replies.
 
 ## Stack
-Next.js 16 (App Router, TypeScript) on Vercel · Supabase Postgres · Resend · Anthropic API · SheetJS · Vitest
+Next.js 16 (App Router, TypeScript) on Vercel (Singapore) · Neon Postgres (PGlite in-memory for tests and local dev) · Resend · Anthropic API · SheetJS · Vitest
 
 ## Local setup
 ```bash
@@ -22,7 +22,8 @@ npm test
 ## Status
 - [x] Step 1: skeleton, public landing page and `GET /api/health`, deployed to Vercel from `main`
 - [x] Step 2: intake (parser, validator, 422 report, file-problem email)
-- [ ] Steps 3 to 8: see build plan
+- [x] Step 3: run factory, invitations at the standard fee (DRY_RUN), outbox, upload page and run board
+- [ ] Steps 4 to 8: see build plan
 
 ## API (so far)
 `POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON

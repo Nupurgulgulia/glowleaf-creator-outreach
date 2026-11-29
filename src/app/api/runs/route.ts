@@ -2,49 +2,70 @@ import { intakeWorkbook } from "@/lib/intake";
 import { notifyFileError } from "@/lib/mail/notifier";
 import { readUpload } from "@/lib/api/upload";
 import { json, jsonError } from "@/lib/api/http";
+import { getDb } from "@/lib/db/client";
+import { createRun, recordRejectedRun } from "@/lib/runs/factory";
+import { sendQueuedInvites } from "@/lib/runs/outreach";
+import { getRunView, listRuns } from "@/lib/runs/queries";
+import { resolveTiming } from "@/lib/runs/timing";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
-/**
- * POST /api/runs — start a run from the workbook.
- * Step 2: intake only. A bad file gets 422 plus a FILE_ERROR email to every valid manager address.
- * A good file is acknowledged; run creation and creator outreach arrive in step 3.
- */
+/** POST /api/runs — validate the workbook, then create the run and send every invitation. */
 export async function POST(req: Request) {
   try {
     const upload = await readUpload(req);
     if (!upload.ok) return jsonError(upload.status, upload.code, upload.message);
 
+    const timing = resolveTiming(upload.timing);
+    if (!timing.ok) return jsonError(400, "BAD_TIMING", timing.message);
+
     const result = intakeWorkbook(upload.bytes);
+    const db = await getDb();
+
     if (!result.ok) {
-      const notified = await notifyFileError(result.errors, result.managerEmails, upload.filename);
+      const runId = await recordRejectedRun(db, result.errors, upload.filename);
+      const notified = await notifyFileError(db, runId, result.errors, result.managerEmails, upload.filename);
       return json(422, {
         status: "REJECTED",
+        run_id: runId,
         errors: result.errors,
         creator_emails_sent: 0,
-        manager_notified: notified.map((n) => n.to),
+        manager_notified: notified,
       });
     }
 
-    return json(202, {
-      status: "VALIDATED",
-      creators: result.creators.length,
-      invitations: result.invitations.map((i) => ({
+    const runId = await createRun(db, result.creators, result.invitations, timing.timing, upload.filename);
+    await sendQueuedInvites(db, runId);
+    const view = await getRunView(db, runId);
+    return json(201, {
+      run_id: runId,
+      status: view!.status,
+      deadline_at: view!.deadline_at,
+      hard_stop_at: view!.hard_stop_at,
+      timing: view!.timing,
+      invitations: view!.invitations.map((i) => ({
         invite_id: i.invite_id,
         creator_id: i.creator_id,
-        campaign: i.campaign,
-        manager_email: i.manager_email,
+        stage: i.stage,
+        outcome: i.outcome,
+        offered_fee: i.offered_fee,
       })),
-      creator_emails_sent: 0,
-      note: "File is valid. Run creation and outreach are enabled in the next build step.",
     });
   } catch (e) {
     console.error("[POST /api/runs]", e);
-    return jsonError(500, "INTERNAL_ERROR", "Something went wrong while processing the upload. No creator was contacted.");
+    return jsonError(500, "INTERNAL_ERROR", "Something went wrong while processing the upload.", { detail: (e as Error).message });
   }
 }
 
-export function GET() {
-  return jsonError(405, "METHOD_NOT_ALLOWED", "Use POST with multipart/form-data and a `file` field.");
+/** GET /api/runs — recent runs, newest first. */
+export async function GET() {
+  try {
+    const db = await getDb();
+    return json(200, { runs: await listRuns(db) });
+  } catch (e) {
+    console.error("[GET /api/runs]", e);
+    return jsonError(503, "DATABASE_UNAVAILABLE", "The database could not be reached. Try again in a moment.");
+  }
 }

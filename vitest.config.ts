@@ -8,5 +8,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // The first boot of the in-memory Postgres (PGlite, WASM) can take 10-20 s on a cold machine.
+    hookTimeout: 60_000,
+    testTimeout: 30_000,
   },
 });
