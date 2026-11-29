@@ -21,5 +21,17 @@ npm test
 
 ## Status
 - [x] Step 1: skeleton, public landing page and `GET /api/health`, deployed to Vercel from `main`
-- [ ] Step 2: intake (parser, validator, 422 report, file-problem email)
+- [x] Step 2: intake (parser, validator, 422 report, file-problem email)
 - [ ] Steps 3 to 8: see build plan
+
+## API (so far)
+`POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON
+`{"file_base64": "...", "filename": "...", "timing": {...}}`, or a raw .xlsx body.
+
+A bad file returns HTTP 422 and emails the error list to every valid manager address in the file:
+```json
+{"status":"REJECTED","errors":[{"code":"UNKNOWN_CREATOR","sheet":"Invitations","row":3,"field":"creator_id","message":"INV-002 refers to C009, which is not on the Creators sheet"}],"creator_emails_sent":0,"manager_notified":["manager@example.com"]}
+```
+Error codes: `FILE_UNREADABLE`, `MISSING_SHEET`, `MISSING_COLUMN`, `EMPTY_INVITATIONS`, `UNKNOWN_CREATOR`,
+`CREATOR_NO_EMAIL`, `BAD_EMAIL`, `NO_MANAGER_EMAIL`, `DUPLICATE_ID`, `BAD_FEE`, `MAX_BELOW_STANDARD`,
+`MISSING_VALUE`, `BAD_DATE`. Request problems return 400/413 JSON (`NO_FILE`, `BAD_JSON`, `BAD_TIMING`, `FILE_TOO_LARGE`).
