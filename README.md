@@ -23,7 +23,8 @@ npm test
 - [x] Step 1: skeleton, public landing page and `GET /api/health`, deployed to Vercel from `main`
 - [x] Step 2: intake (parser, validator, 422 report, file-problem email)
 - [x] Step 3: run factory, invitations at the standard fee (DRY_RUN), outbox, upload page and run board
-- [ ] Steps 4 to 8: see build plan
+- [x] Step 4: policy engine, state machine, executor (row locks, guardrail, escalation email), golden run with structured replies
+- [ ] Steps 5 to 8: see build plan
 
 ## API (so far)
 `POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON

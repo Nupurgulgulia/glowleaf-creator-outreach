@@ -68,6 +68,130 @@ export function composeInvite(s: CreatorSlots & { fee: number }): ComposedMessag
   };
 }
 
+const signOff = ["", "Thank you,", "Glowleaf"];
+
+export function composeReminder(s: CreatorSlots & { fee: number }): ComposedMessage {
+  return {
+    kind: "REMINDER",
+    subject: `${creatorTag(s.invite_id)} Reminder: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      `A gentle nudge on our invite: ${formatFee(s.fee)} for ${s.deliverables} by ${s.post_deadline}.`,
+      "A quick yes or no would help us plan.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+export function composeClarify(s: CreatorSlots & { fee: number }): ComposedMessage {
+  return {
+    kind: "CLARIFY",
+    subject: `${creatorTag(s.invite_id)} Quick check: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      `We want to get this right. We can offer ${formatFee(s.fee)} for ${s.deliverables} by ${s.post_deadline}.`,
+      "Could you reply yes, no, or the fee you have in mind?",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+export function composeCounter(s: CreatorSlots & { fee: number }): ComposedMessage {
+  return {
+    kind: "COUNTER",
+    subject: `${creatorTag(s.invite_id)} Re: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      `Thank you for coming back to us. The most we can offer for this campaign is ${formatFee(s.fee)} for ${s.deliverables} by ${s.post_deadline}.`,
+      "If that works, just reply yes.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+export function composeConfirm(s: CreatorSlots & { fee: number }): ComposedMessage {
+  return {
+    kind: "CONFIRM",
+    subject: `${creatorTag(s.invite_id)} Confirmed: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      `Agreed at ${formatFee(s.fee)} for ${s.deliverables}, posted by ${s.post_deadline}.`,
+      "Our brand manager will share next steps. Please label the post as an ad, as ASCI guidelines require.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+export function composeDecline(s: CreatorSlots & { maxFee: number }): ComposedMessage {
+  return {
+    kind: "DECLINE",
+    subject: `${creatorTag(s.invite_id)} Re: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      `Thank you for considering it. We are not able to go above ${formatFee(s.maxFee)} for this campaign, so we will leave it here.`,
+      "We hope to work together another time.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+export function composeHold(s: CreatorSlots): ComposedMessage {
+  return {
+    kind: "HOLD",
+    subject: `${creatorTag(s.invite_id)} Re: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      "Thanks for asking. That one is a decision for our brand manager, who will come back to you directly.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+export interface EscalationSlots {
+  invite_id: string;
+  creator_name: string;
+  creator_email: string;
+  campaign: string;
+  reason: string;
+  quote: string | null;
+  standard_fee: number;
+  max_fee: number;
+  counter_made: boolean;
+  offered_fee: number | null;
+  hold_note_sent: boolean;
+}
+
+/** Manager email, subject exactly `ESCALATION [INV-004]`. */
+export function escalationSubject(inviteId: string): string {
+  return `ESCALATION [${inviteId}]`;
+}
+
+export function composeEscalation(s: EscalationSlots): ComposedMessage {
+  const offer = `standard fee ${formatFee(s.standard_fee)}, approved maximum ${formatFee(s.max_fee)}, ${
+    s.counter_made ? `one counter made at ${formatFee(s.max_fee)}` : "no counter made"
+  }${s.offered_fee != null ? `, outstanding offer ${formatFee(s.offered_fee)}` : ""}`;
+  return {
+    kind: "ESCALATION",
+    subject: escalationSubject(s.invite_id),
+    text: [
+      `Creator: ${s.creator_name} (${s.creator_email}), campaign ${s.campaign}`,
+      `Why you are seeing this: ${s.reason}.`,
+      `Their words: ${s.quote ? `"${s.quote}"` : "(no reply text)"}`,
+      `Offer so far: ${offer}`,
+      `What the system did: nothing on these terms. It neither agreed nor refused${
+        s.hold_note_sent ? ", sent one neutral note saying you will be in touch," : ","
+      } and it will not email the creator again.`,
+      "Next step: reply to the creator directly.",
+    ].join("\n"),
+  };
+}
+
 function location(e: ValidationError): string {
   const parts: string[] = [];
   if (e.sheet) parts.push(e.sheet);
