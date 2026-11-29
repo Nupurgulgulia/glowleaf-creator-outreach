@@ -7,6 +7,7 @@ import { createRun, recordRejectedRun } from "@/lib/runs/factory";
 import { sendQueuedInvites } from "@/lib/runs/outreach";
 import { getRunView, listRuns } from "@/lib/runs/queries";
 import { resolveTiming } from "@/lib/runs/timing";
+import { tickDue } from "@/lib/runs/tick";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -59,10 +60,11 @@ export async function POST(req: Request) {
   }
 }
 
-/** GET /api/runs — recent runs, newest first. */
+/** GET /api/runs — recent runs, newest first. Also nudges a few due runs forward (opportunistic tick). */
 export async function GET() {
   try {
     const db = await getDb();
+    await tickDue(db, new Date(), 3).catch((e) => console.error("[GET /api/runs] opportunistic tick", e));
     return json(200, { runs: await listRuns(db) });
   } catch (e) {
     console.error("[GET /api/runs]", e);

@@ -25,7 +25,8 @@ npm test
 - [x] Step 3: run factory, invitations at the standard fee (DRY_RUN), outbox, upload page and run board
 - [x] Step 4: policy engine, state machine, executor (row locks, guardrail, escalation email), golden run with structured replies
 - [x] Step 5: reply cleaner, amount parser, rules + Claude classifier with cross-checks, POST /api/replies, reply simulator, 41-reply golden set
-- [ ] Steps 6 to 8: see build plan
+- [x] Step 6: timers (exactly-once), tick worker, hard stop, completion detector, summary email, invariant checker, live golden run
+- [ ] Steps 7 to 8: see build plan
 
 ## API (so far)
 `POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON
@@ -42,3 +43,16 @@ Error codes: `FILE_UNREADABLE`, `MISSING_SHEET`, `MISSING_COLUMN`, `EMPTY_INVITA
 `POST /api/replies` takes `{"invite_id": "INV-001", "from": "creator@example.com", "body": "Can you do 12k?", "subject"?: "...", "message_id"?: "...", "run_id"?: "..."}`
 and returns 202 with the rule applied, 200 for a duplicate `message_id`, 404 for an unknown invitation, and 409 when the
 invitation is already closed (the reply is logged, nothing is sent). Without `ANTHROPIC_API_KEY` the rule-based classifier is used.
+
+## Scheduling
+Timers advance whenever the app is used: every `GET /api/runs/{id}`, every run-board poll (every 3 s), every reply and every
+upload runs the due work for that run. On top of that, something should call `POST /api/tick` every minute:
+- **Recommended:** a free every-minute job at cron-job.org (or any cron service) calling `POST https://<app>/api/tick`.
+- **Backup:** `.github/workflows/tick.yml` calls it every 5 minutes from GitHub Actions (best effort).
+If `TICK_SECRET` is set on the server, send it as `x-tick-secret` or `Authorization: Bearer <secret>` (and add it as a
+GitHub Actions secret). Vercel Hobby cron only runs once a day, so it is not used. A tick only does work that is already
+due, so extra calls are harmless.
+
+## Tests
+`npm test` runs everything in-process on an in-memory Postgres (PGlite). `E2E_BASE_URL=https://<app> npm run test:live`
+runs the 12-invitation golden run against a deployment with real 20-second waits and checks every invariant.

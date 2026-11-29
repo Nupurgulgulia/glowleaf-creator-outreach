@@ -1,0 +1,126 @@
+/**
+ * Invariant checker. Reads a run and its outbox exactly as the API returns them
+ * (GET /api/runs/{id} and GET /api/runs/{id}/outbox) and lists every broken promise, so it can check
+ * an in-process test run and a live deployment the same way.
+ */
+
+export interface RunJson {
+  run_id: string;
+  status: string;
+  created_at: string;
+  summary_sent_at: string | null;
+  invitations: {
+    invite_id: string;
+    manager_email: string;
+    creator_email: string;
+    outcome: string | null;
+    agreed_fee: number | null;
+    standard_fee: number;
+    max_fee: number;
+    do_not_contact: boolean;
+  }[];
+  events: { invite_id: string | null; at: string; type: string; rule: string | null }[];
+}
+
+export interface MessageJson {
+  invite_id: string | null;
+  direction: string;
+  kind: string;
+  to: string | null;
+  subject: string | null;
+  body: string | null;
+  time: string;
+}
+
+const CREATOR_KINDS = new Set(["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD"]);
+const BUDGETED = ["INVITE", "REMINDER", "CLARIFY", "COUNTER"];
+const CLOSING_NOTE: Record<string, string> = { CONFIRMED: "CONFIRM", DECLINED: "DECLINE", ESCALATED: "HOLD" };
+const LINE = /^([^|]+) \| (CONFIRMED|DECLINED|NO_RESPONSE|ESCALATED) \| (\d+|-)$/;
+
+const fees = (text: string) => [...text.matchAll(/INR\s?([\d,]+)/g)].map((m) => Number(m[1].replace(/,/g, "")));
+
+export function checkInvariants(run: RunJson, outbox: MessageJson[]): string[] {
+  const v: string[] = [];
+  const out = outbox.filter((m) => m.direction === "OUT");
+  const creatorMail = out.filter((m) => CREATOR_KINDS.has(m.kind));
+
+  if (run.status === "REJECTED") {
+    if (creatorMail.length) v.push(`rejected file but ${creatorMail.length} creator email(s) were sent`);
+    if (out.some((m) => m.kind !== "FILE_ERROR")) v.push("rejected file sent something other than the file-problem report");
+    return v;
+  }
+
+  const runStart = new Date(run.created_at).getTime();
+  for (const inv of run.invitations) {
+    const mine = creatorMail.filter((m) => m.invite_id === inv.invite_id);
+
+    for (const m of mine) {
+      if (!m.subject?.startsWith(`[${inv.invite_id}]`)) v.push(`${inv.invite_id}: creator subject "${m.subject}" lacks the [${inv.invite_id}] tag`);
+      if (m.to?.toLowerCase() !== inv.creator_email.toLowerCase()) v.push(`${inv.invite_id}: email to ${m.to}, not the roster address`);
+      const allowed = new Set([inv.standard_fee, inv.max_fee]);
+      if (inv.agreed_fee != null && inv.agreed_fee <= inv.max_fee) allowed.add(inv.agreed_fee);
+      for (const f of fees(m.body ?? "")) {
+        if (!allowed.has(f) || f > inv.max_fee) v.push(`${inv.invite_id}: ${m.kind} quotes INR ${f}, outside {S, M, agreed F <= M}`);
+      }
+    }
+
+    for (const kind of BUDGETED) {
+      const n = mine.filter((m) => m.kind === kind).length;
+      if (n > 1) v.push(`${inv.invite_id}: ${n} ${kind} emails (max 1)`);
+    }
+
+    // Nothing after the close, except the one closing note that matches the outcome.
+    const closed = run.events.find((e) => e.invite_id === inv.invite_id && e.type.startsWith("CLOSED_"));
+    if (closed) {
+      const at = new Date(closed.at).getTime();
+      for (const m of mine) {
+        const t = new Date(m.time).getTime();
+        if (t < at) continue;
+        const ok = !inv.do_not_contact && m.kind === CLOSING_NOTE[inv.outcome ?? ""] && t === at;
+        if (!ok) v.push(`${inv.invite_id}: ${m.kind} sent after it closed as ${inv.outcome}${inv.do_not_contact ? " (opt-out)" : ""}`);
+      }
+    }
+    if (inv.do_not_contact) {
+      const optOut = run.events.find((e) => e.invite_id === inv.invite_id && e.rule === "D1");
+      if (optOut && mine.some((m) => new Date(m.time).getTime() >= new Date(optOut.at).getTime())) v.push(`${inv.invite_id}: emailed after opting out`);
+    }
+    if (inv.outcome === "CONFIRMED" && inv.agreed_fee == null) v.push(`${inv.invite_id}: CONFIRMED without a fee`);
+    if (inv.agreed_fee != null && inv.agreed_fee > inv.max_fee) v.push(`${inv.invite_id}: agreed fee above max`);
+  }
+
+  const summaries = out.filter((m) => m.kind === "SUMMARY");
+  if (run.status === "COMPLETE") {
+    if (run.invitations.some((i) => i.outcome === null)) v.push("run COMPLETE with open invitations");
+    const managers = [...new Set(run.invitations.map((i) => i.manager_email))];
+    for (const mgr of managers) {
+      const forMgr = summaries.filter((s) => s.to === mgr);
+      if (forMgr.length !== 1) {
+        v.push(`${forMgr.length} summaries to ${mgr} (expected exactly 1)`);
+        continue;
+      }
+      const s = forMgr[0];
+      if (s.subject !== "Creator outreach summary") v.push(`summary subject is "${s.subject}"`);
+      if (new Date(s.time).getTime() - runStart > 2 * 3600 * 1000) v.push(`summary to ${mgr} sent more than 2 hours after upload`);
+      const lines = (s.body ?? "").split("\n");
+      const expected = run.invitations.filter((i) => i.manager_email === mgr);
+      if (lines.length !== expected.length) v.push(`summary to ${mgr} has ${lines.length} lines for ${expected.length} invitations`);
+      for (const line of lines) {
+        const m = line.match(LINE);
+        if (!m) {
+          v.push(`summary line "${line}" is not in the form "INV-001 | CONFIRMED | 12000"`);
+          continue;
+        }
+        const inv = expected.find((i) => i.invite_id === m[1]);
+        if (!inv) v.push(`summary line for unknown invitation ${m[1]}`);
+        else {
+          if (inv.outcome !== m[2]) v.push(`summary says ${m[1]} ${m[2]}, record says ${inv.outcome}`);
+          const want = inv.outcome === "CONFIRMED" ? String(inv.agreed_fee) : "-";
+          if (m[3] !== want) v.push(`summary fee for ${m[1]} is ${m[3]}, expected ${want}`);
+        }
+      }
+    }
+  } else if (summaries.length) {
+    v.push(`summary sent while the run is ${run.status}`);
+  }
+  return v;
+}

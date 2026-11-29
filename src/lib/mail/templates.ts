@@ -192,6 +192,25 @@ export function composeEscalation(s: EscalationSlots): ComposedMessage {
   };
 }
 
+export const SUMMARY_SUBJECT = "Creator outreach summary";
+
+export interface SummaryLine {
+  invite_id: string;
+  outcome: string;
+  agreed_fee: number | null;
+}
+
+/** `INV-001 | CONFIRMED | 12000` — plain integer fee for CONFIRMED, `-` otherwise. */
+export function summaryLine(l: SummaryLine): string {
+  return `${l.invite_id} | ${l.outcome} | ${l.outcome === "CONFIRMED" && l.agreed_fee != null ? String(Math.trunc(l.agreed_fee)) : "-"}`;
+}
+
+/** Subject exactly `Creator outreach summary`; the body is only the lines, one per invitation. */
+export function composeSummary(lines: SummaryLine[]): ComposedMessage {
+  const sorted = [...lines].sort((a, b) => a.invite_id.localeCompare(b.invite_id, "en", { numeric: true }));
+  return { kind: "SUMMARY", subject: SUMMARY_SUBJECT, text: sorted.map(summaryLine).join("\n") };
+}
+
 function location(e: ValidationError): string {
   const parts: string[] = [];
   if (e.sheet) parts.push(e.sheet);

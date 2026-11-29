@@ -76,6 +76,8 @@ export async function processEvent(
   event: MachineEvent,
   inbound?: InboundReply,
   now: () => Date = () => new Date(),
+  /** For timer events: the timer row. It is claimed (FOR UPDATE SKIP LOCKED) and marked done in this same transaction, so a timer fires exactly once. */
+  timerId?: number,
 ): Promise<EventResult> {
   return db.tx(async (q) => {
     if (inbound) {
@@ -102,6 +104,19 @@ export async function processEvent(
       )
     ).rows[0];
     if (!row) throw new NotFoundError(`No invitation ${inviteId} in run ${runId}`);
+
+    // Lock order is always invitation, then timer (the reply path cancels timers while holding the invitation),
+    // so a firing timer and a reply can never deadlock. A cancelled or already-fired timer is skipped.
+    if (timerId !== undefined) {
+      const claimed = await q.query(
+        `SELECT id FROM timers WHERE id = $1 AND done_at IS NULL AND NOT cancelled FOR UPDATE SKIP LOCKED`,
+        [timerId],
+      );
+      if (claimed.rows.length === 0) {
+        return { duplicate: false, ignored: true, rule: null, reason: "timer already handled or cancelled", stage: row.stage, outcome: row.outcome, agreed_fee: row.agreed_fee, sent: [] };
+      }
+      await q.query(`UPDATE timers SET claimed_at = $2, done_at = $2 WHERE id = $1`, [timerId, now()]);
+    }
 
     const inv = toState(row);
     const flags = { confirmBelowStandardAtAsk: config.confirmBelowStandardAtAsk, holdNoteEnabled: config.holdNoteEnabled };
