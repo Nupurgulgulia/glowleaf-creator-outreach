@@ -12,6 +12,8 @@ export type TemplateKind =
   | "CONFIRM"
   | "DECLINE"
   | "HOLD"
+  | "RESOLVE_CONFIRM"
+  | "RESOLVE_DECLINE"
   | "ESCALATION"
   | "SUMMARY"
   | "FILE_ERROR";
@@ -153,6 +155,37 @@ export function composeHold(s: CreatorSlots): ComposedMessage {
   };
 }
 
+/** Manager approved an escalated request: confirm at the fee the manager chose (never above max). */
+export function composeResolveConfirm(s: CreatorSlots & { fee: number }): ComposedMessage {
+  return {
+    kind: "RESOLVE_CONFIRM",
+    subject: `${creatorTag(s.invite_id)} Confirmed: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      "Thanks for waiting while our brand manager looked at your request. We are happy to go ahead.",
+      `Agreed at ${formatFee(s.fee)} for ${s.deliverables}, posted by ${s.post_deadline}.`,
+      "Our brand manager will confirm the details of your request with you directly. Please label the post as an ad, as ASCI guidelines require.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
+/** Manager declined an escalated request: a polite close with no fee mentioned. */
+export function composeResolveDecline(s: CreatorSlots): ComposedMessage {
+  return {
+    kind: "RESOLVE_DECLINE",
+    subject: `${creatorTag(s.invite_id)} Re: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      "Thanks for waiting while our brand manager looked at your request. Unfortunately we are not able to agree to it for this campaign, so we will leave this one here.",
+      "We hope to work together another time.",
+      ...signOff,
+    ].join("\n"),
+  };
+}
+
 export interface EscalationSlots {
   invite_id: string;
   creator_name: string;
@@ -165,6 +198,8 @@ export interface EscalationSlots {
   counter_made: boolean;
   offered_fee: number | null;
   hold_note_sent: boolean;
+  /** Link to the run board where the manager can approve or decline. */
+  decide_url?: string | null;
 }
 
 /** Manager email, subject exactly `ESCALATION [INV-004]`. */
@@ -187,7 +222,9 @@ export function composeEscalation(s: EscalationSlots): ComposedMessage {
       `What the system did: nothing on these terms. It neither agreed nor refused${
         s.hold_note_sent ? ", sent one neutral note saying you will be in touch," : ","
       } and it will not email the creator again.`,
-      "Next step: reply to the creator directly.",
+      s.decide_url
+        ? `Next step: approve (at a fee up to ${formatFee(s.max_fee)}) or decline in the app, and the creator is emailed for you: ${s.decide_url}`
+        : "Next step: reply to the creator directly.",
     ].join("\n"),
   };
 }

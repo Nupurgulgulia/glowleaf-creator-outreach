@@ -21,6 +21,11 @@ export interface DashInvitation {
   closed_at: string | null;
   rule: string | null;
   reason: string | null;
+  manager_email: string;
+  escalation_reason: string | null;
+  resolution: string | null;
+  resolved_fee: number | null;
+  resolved_at: string | null;
 }
 
 export async function getDashboard(db: Db, limitRuns = 500) {
@@ -46,7 +51,8 @@ export async function getDashboard(db: Db, limitRuns = 500) {
               i.agreed_fee, i.standard_fee_snapshot AS standard_fee, i.max_fee_snapshot AS max_fee,
               i.reminder_count, i.clarification_count, i.counter_count,
               EXISTS (SELECT 1 FROM messages m WHERE m.run_id = i.run_id AND m.invite_id = i.invite_id AND m.direction = 'IN') AS replied,
-              cl.at AS closed_at, cl.rule, cl.payload->>'reason' AS reason
+              cl.at AS closed_at, cl.rule, cl.payload->>'reason' AS reason,
+              i.manager_email, i.escalation_reason, i.resolution, i.resolved_fee, i.resolved_at
          FROM invitations i
          JOIN runs r ON r.id = i.run_id
          JOIN creators c ON c.run_id = i.run_id AND c.creator_id = i.creator_id
@@ -62,6 +68,7 @@ export async function getDashboard(db: Db, limitRuns = 500) {
     ...(r as unknown as DashInvitation),
     run_created_at: iso(r.run_created_at)!,
     closed_at: iso(r.closed_at),
+    resolved_at: iso(r.resolved_at),
   }));
 
   const emails = (

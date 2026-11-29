@@ -103,7 +103,7 @@ function Tooltip({ tip, width }: { tip: TipState | null; width: number }) {
 
 /** Shorten a label so it fits in the given pixel width (about 6.4px per character at 11.5px). */
 function fit(label: string, px: number): string {
-  const n = Math.max(Math.floor((px - 10) / 6.4), 4);
+  const n = Math.max(Math.floor((px - 8) / 5.9), 4);
   return label.length > n ? label.slice(0, n - 1) + "…" : label;
 }
 
@@ -372,7 +372,7 @@ export function HBars({ rows, format = fmtInt, color = "var(--seq-2)", total }: 
   if (!rows.length || rows.every((r) => r.value === 0)) return <Empty />;
 
   const rowH = 30, barH = 14;
-  const labelW = Math.min(Math.max(...rows.map((r) => r.label.length)) * 7 + 12, Math.max(width * 0.42, 90));
+  const labelW = Math.min(Math.max(...rows.map((r) => r.label.length)) * 6 + 14, Math.max(width * 0.55, 90));
   const valueW = 72;
   const innerW = Math.max(width - labelW - valueW, 20);
   const max = Math.max(...rows.map((r) => r.value), 1);

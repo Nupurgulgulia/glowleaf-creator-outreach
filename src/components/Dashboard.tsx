@@ -54,6 +54,11 @@ interface Inv {
   closed_at: string | null;
   rule: string | null;
   reason: string | null;
+  manager_email: string;
+  escalation_reason: string | null;
+  resolution: string | null;
+  resolved_fee: number | null;
+  resolved_at: string | null;
 }
 
 interface Data {
@@ -94,6 +99,8 @@ const EMAIL_LABELS: Record<string, string> = {
   CONFIRM: "Confirmation",
   DECLINE: "Polite no",
   HOLD: "Hold note",
+  RESOLVE_CONFIRM: "Manager-approved confirmation",
+  RESOLVE_DECLINE: "Manager-declined close",
   ESCALATION: "Escalation to manager",
   SUMMARY: "Manager summary",
   FILE_ERROR: "File-problem report",
@@ -282,6 +289,15 @@ export function Dashboard() {
   }
   const escalationRows: HBarRow[] = [...escRows.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: k, label: k, value: n, color: "var(--o-escalated)", tag: "escalations" }));
 
+  const escalated = v.invs.filter((i) => i.outcome === "ESCALATED");
+  const pending = escalated.filter((i) => !i.resolution);
+  const decisionRows: HBarRow[] = [
+    { key: "APPROVED", label: "Approved by manager", value: escalated.filter((i) => i.resolution === "APPROVED").length, color: "var(--o-confirmed)", tag: "escalations" },
+    { key: "DECLINED", label: "Declined by manager", value: escalated.filter((i) => i.resolution === "DECLINED").length, color: "var(--o-declined)", tag: "escalations" },
+    { key: "PENDING", label: "Waiting for a decision", value: pending.length, color: "var(--o-escalated)", tag: "escalations" },
+  ];
+  const approvedFees = escalated.filter((i) => i.resolution === "APPROVED").reduce((a, i) => a + (i.resolved_fee ?? 0), 0);
+
   const sparkRuns = v.goodRuns.slice(-12);
   const runInvs = (r: RunRow) => v.perRun.get(r.id) ?? [];
   const rateOf = (list: Inv[]) => {
@@ -334,6 +350,31 @@ export function Dashboard() {
           <Kpi label="Reply rate" value={pct(v.replied, v.invs.length)} sub={`${fmtInt(v.replied)} creators replied`} spark={sparkRuns.map((r) => { const l = runInvs(r); return l.length ? (l.filter((i) => i.replied).length / l.length) * 100 : 0; })} />
           <Kpi label="Median time to close" value={minutes(medianClose)} sub="from upload to final outcome" />
         </div>
+
+        {pending.length > 0 && (
+          <section className="panel">
+            <div className="row-between">
+              <div>
+                <h2 style={{ margin: 0 }}>
+                  <span className="needs" style={{ fontSize: 15 }} /> {pending.length} escalation{pending.length === 1 ? "" : "s"} waiting for your decision
+                </h2>
+                <div className="small muted">Open one to approve it at a fee up to the max, or decline it. The app emails the creator for you.</div>
+              </div>
+            </div>
+            <div className="attention-list">
+              {pending.slice(0, 8).map((i) => (
+                <Link key={`${i.run_id}:${i.invite_id}`} className="attention-item" href={`/runs/${i.run_id}?invite=${encodeURIComponent(i.invite_id)}`}>
+                  <strong>{i.invite_id}</strong>
+                  <span>
+                    {i.creator_name} <span className="muted small">· {i.escalation_reason ?? i.reason ?? "off-brief request"}</span>
+                  </span>
+                  <span className="small">Decide →</span>
+                </Link>
+              ))}
+              {pending.length > 8 && <span className="small muted">and {pending.length - 8} more in the runs below.</span>}
+            </div>
+          </section>
+        )}
 
         <div className="chart-grid">
           <ChartCard
@@ -404,7 +445,7 @@ export function Dashboard() {
           </ChartCard>
 
           <ChartCard
-            span={6}
+            span={4}
             title="Emails sent by type"
             sub={`${fmtInt(totalEmails)} emails${failedEmails ? ` · ${fmtInt(failedEmails)} failed` : " · none failed"}`}
             table={{ head: ["Email", "Sent"], rows: emailRows.map((r) => [r.label, r.value]), numeric: [false, true] }}
@@ -413,12 +454,21 @@ export function Dashboard() {
           </ChartCard>
 
           <ChartCard
-            span={6}
+            span={4}
             title="Why creators were escalated"
             sub="Requests the brief doesn't cover go to the manager"
             table={{ head: ["Reason", "Escalations"], rows: escalationRows.map((r) => [r.label, r.value]), numeric: [false, true] }}
           >
             {escalationRows.length ? <HBars rows={escalationRows} total={v.outcomes.ESCALATED} /> : <EmptyMsg>No escalations in this range.</EmptyMsg>}
+          </ChartCard>
+
+          <ChartCard
+            span={4}
+            title="Escalation decisions"
+            sub={approvedFees ? `${fmtInr(approvedFees)} approved by managers` : "What managers decided in the app"}
+            table={{ head: ["Decision", "Escalations"], rows: decisionRows.map((r) => [r.label, r.value]), numeric: [false, true] }}
+          >
+            {escalated.length ? <HBars rows={decisionRows} total={escalated.length} /> : <EmptyMsg>No escalations in this range.</EmptyMsg>}
           </ChartCard>
         </div>
 

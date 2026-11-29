@@ -104,4 +104,18 @@ CREATE INDEX IF NOT EXISTS events_run_idx ON events (run_id, at);
 -- Step 7: threading and test-delivery bookkeeping (idempotent for existing databases).
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS rfc_message_id text;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS delivered_to text;
+
+-- Manager decisions on escalations. The outcome stays ESCALATED (that is what the summary reported);
+-- the decision and the fee the manager approved are recorded next to it.
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS resolution text;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS resolved_fee integer;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS resolved_at timestamptz;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS resolution_note text;
+DO $$ BEGIN
+  ALTER TABLE invitations ADD CONSTRAINT resolution_valid CHECK (
+    (resolution IS NULL AND resolved_fee IS NULL AND resolved_at IS NULL)
+    OR (resolution = 'APPROVED' AND outcome = 'ESCALATED' AND resolved_fee > 0 AND resolved_fee <= max_fee_snapshot AND resolved_at IS NOT NULL)
+    OR (resolution = 'DECLINED' AND outcome = 'ESCALATED' AND resolved_fee IS NULL AND resolved_at IS NOT NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 `;

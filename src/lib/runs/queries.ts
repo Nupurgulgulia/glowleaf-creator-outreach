@@ -24,6 +24,10 @@ export interface InvitationView {
   counter_count: number;
   do_not_contact: boolean;
   escalation_reason: string | null;
+  resolution: string | null;
+  resolved_fee: number | null;
+  resolved_at: string | null;
+  resolution_note: string | null;
   updated_at: string;
 }
 
@@ -63,6 +67,10 @@ export async function getRunView(db: Db, runId: string) {
     counter_count: r.counter_count as number,
     do_not_contact: r.do_not_contact as boolean,
     escalation_reason: (r.escalation_reason as string) ?? null,
+    resolution: (r.resolution as string) ?? null,
+    resolved_fee: (r.resolved_fee as number) ?? null,
+    resolved_at: iso(r.resolved_at),
+    resolution_note: (r.resolution_note as string) ?? null,
     updated_at: iso(r.updated_at)!,
   }));
 

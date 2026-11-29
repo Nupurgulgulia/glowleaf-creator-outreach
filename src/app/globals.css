@@ -302,3 +302,23 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .c-warn { color: var(--warn); font-weight: 600; }
 .c-violet { color: var(--violet); font-weight: 600; }
 .loading-frame { opacity: .55; transition: opacity .2s; }
+
+/* ---------- manager decisions ---------- */
+.decision { border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); border-radius: 12px; padding: 14px; margin: 12px 0; }
+.decision-done { border-color: var(--border); background: var(--surface-2); }
+.decision-approved { border-left: 4px solid var(--ok); }
+.decision-declined { border-left: 4px solid var(--bad); }
+.decision-label { display: block; font-weight: 600; margin: 10px 0 4px; }
+.decision-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.decision-prefix { font-weight: 600; color: var(--muted); }
+.decision-input { width: 120px; font: inherit; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-variant-numeric: tabular-nums; }
+.decision-input[aria-invalid="true"] { border-color: var(--bad); }
+.decision-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.decision-fees { margin-bottom: 2px; }
+.needs { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--warn); }
+.needs::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--o-escalated); }
+.attention { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin: 0 0 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
+.attention-list { display: grid; gap: 8px; margin-top: 6px; }
+.attention-item { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-decoration: none; color: inherit; }
+.attention-item:hover { border-color: var(--accent); color: inherit; }
+@media (max-width: 560px) { .attention-item { grid-template-columns: 1fr; } }

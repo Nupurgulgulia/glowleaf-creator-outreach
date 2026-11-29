@@ -5,6 +5,14 @@ function flag(name: string, fallback: boolean): boolean {
   return ["1", "true", "yes", "on"].includes(v.trim().toLowerCase());
 }
 
+/** Public base URL of the app, for links in emails. APP_URL wins; on Vercel the production domain is used. */
+export function appUrl(): string | null {
+  const explicit = process.env.APP_URL?.trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  return vercel ? `https://${vercel}` : null;
+}
+
 export const config = {
   get dryRun() {
     return flag("DRY_RUN", true);

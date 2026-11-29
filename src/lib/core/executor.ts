@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Db, Queryable } from "@/lib/db/client";
-import { config } from "@/lib/config";
+import { appUrl, config } from "@/lib/config";
 import { logEvent } from "@/lib/audit";
 import { checkCreatorMessage } from "./guardrail";
 import { transition, type MachineEvent, type Patch, type Transition } from "./machine";
@@ -176,6 +176,7 @@ export async function processEvent(
         counter_made: after.counter_count > 0,
         offered_fee: after.offered_fee,
         hold_note_sent: sent.includes("HOLD"),
+        decide_url: appUrl() ? `${appUrl()}/runs/${runId}?invite=${encodeURIComponent(inviteId)}` : null,
       });
       await deliver(q, { runId, inviteId, to: row.manager_email, subject: msg.subject, text: msg.text, kind: "ESCALATION" });
       sent.push("ESCALATION");

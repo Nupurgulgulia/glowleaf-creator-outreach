@@ -47,6 +47,15 @@ stop closes (NO_RESPONSE if never answered, otherwise DECLINED), and the summary
 Each manager gets exactly one email titled `Creator outreach summary` whose body is only lines like
 `INV-001 | CONFIRMED | 12000` (fee `-` unless confirmed), sorted by invitation id.
 
+## Manager decisions on escalations
+The app never agrees or refuses an off-brief request on its own. Each `ESCALATION [INV-x]` email links to the run board
+(`/runs/{id}?invite=INV-x`), where the manager can **approve at a fee up to the max** or **decline politely**. The app then
+sends the creator exactly one email (`[INV-x] Confirmed: ...` at that fee, or a polite close with no fee) and logs
+`MANAGER_APPROVED` / `MANAGER_DECLINED`. The invitation's outcome stays `ESCALATED` (that is what the summary reported);
+the decision, fee and time are stored beside it and shown on the board and the dashboard. The same gates apply as for
+every other email: row lock, guardrail, a database constraint (approved fee <= max, escalated only, decided once), and the
+invariant checker.
+
 ## Safety
 - **Three gates on every creator email:** the policy engine only proposes fees from {standard, max, agreed ask at or below
   max}; a guardrail re-checks the recipient, the `[INV-x]` subject tag, budgets and every fee in the text before sending;
@@ -65,6 +74,7 @@ Each manager gets exactly one email titled `Creator outreach summary` whose body
 | GET | `/api/runs/{id}` | Run status, counts, every invitation and the audit log (also advances due timers) |
 | GET | `/api/runs/{id}/outbox` | Every email sent and received, oldest first |
 | GET | `/api/runs/{id}/check` | Invariant checker: `{"ok": true, "violations": [], "checked": [...]}` |
+| POST | `/api/runs/{id}/invitations/{inviteId}/resolve` | Manager decision on an escalation: `{"decision": "APPROVE", "fee": 15000}` or `{"decision": "DECLINE"}` (fee never above max). 409 if not escalated or already decided |
 | POST | `/api/replies` | A creator reply: `{"invite_id", "from", "body", "subject"?, "message_id"?, "run_id"?}` |
 | POST | `/api/inbound/email` | Resend `email.received` webhook (signed) |
 | POST/GET | `/api/tick` | Advance every run with work due (for a cron service) |
@@ -136,6 +146,7 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | `ANTHROPIC_API_KEY` | Optional | Claude classifier; without it the rule-based classifier is used |
 | `ANTHROPIC_MODEL` | | Defaults to `claude-haiku-5-5` |
 | `TICK_SECRET` | Optional | Protects `/api/tick` |
+| `APP_URL` | Recommended | Public URL used for the "decide in the app" link in escalation emails |
 | `CONFIRM_BELOW_STANDARD_AT_ASK` | | `true` (default): an ask below standard confirms at the ask |
 | `HOLD_NOTE_ENABLED` | | `true` (default): send the creator a short hold note when escalating |
 

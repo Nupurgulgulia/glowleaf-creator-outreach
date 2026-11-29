@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ReplySimulator } from "./ReplySimulator";
+import { DecisionPanel } from "./DecisionPanel";
 import { Rubric } from "./Rubric";
 import { OUTCOME_ORDER, RUBRIC } from "@/lib/rubric";
 import { OUTCOME_SERIES, SegmentedBar, fmtInr } from "./charts";
@@ -27,6 +28,10 @@ interface Invitation {
   counter_count: number;
   do_not_contact: boolean;
   escalation_reason: string | null;
+  resolution: string | null;
+  resolved_fee: number | null;
+  resolved_at: string | null;
+  resolution_note: string | null;
 }
 
 interface EventRow {
@@ -122,7 +127,9 @@ export function RunBoard({ runId }: { runId: string }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"board" | "why" | "outbox" | "audit">("board");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("invite"),
+  );
   const [check, setCheck] = useState<CheckResult | null>(null);
   const polls = useRef(0);
 
@@ -196,6 +203,13 @@ export function RunBoard({ runId }: { runId: string }) {
     <>
       <BoardHeader run={run} />
       <CheckBanner check={check} />
+      <PendingDecisions
+        invitations={run.invitations}
+        onPick={(id) => {
+          setTab("board");
+          setSelected(id);
+        }}
+      />
 
       <div className="tabs">
         {(["board", "why", "outbox", "audit"] as const).map((t) => (
@@ -232,6 +246,17 @@ export function RunBoard({ runId }: { runId: string }) {
                   <span>Max {inr(i.max_fee)}</span>
                   <span>{i.agreed_fee != null ? <strong>Agreed {inr(i.agreed_fee)}</strong> : `Offered ${inr(i.offered_fee)}`}</span>
                 </div>
+                {i.outcome === "ESCALATED" && (
+                  <div className="small">
+                    {i.resolution ? (
+                      <span className={i.resolution === "APPROVED" ? "c-ok" : "c-bad"}>
+                        {i.resolution === "APPROVED" ? `Manager approved at ${inr(i.resolved_fee)}` : "Manager declined"}
+                      </span>
+                    ) : (
+                      <span className="needs">Needs your decision</span>
+                    )}
+                  </div>
+                )}
                 <div className="counters small muted">
                   reminder {i.reminder_count}/1 · clarify {i.clarification_count}/1 · counter {i.counter_count}/1
                   {i.do_not_contact && <span className="dnc"> · do not contact</span>}
@@ -248,7 +273,9 @@ export function RunBoard({ runId }: { runId: string }) {
           <aside className="detail">
             {sel ? (
               <>
-                <InvitationDetail inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)} />
+                <InvitationDetail inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)}>
+                  <DecisionPanel runId={run.run_id} inv={sel} onDone={load} />
+                </InvitationDetail>
                 <ReplySimulator runId={run.run_id} inviteId={sel.invite_id} from={sel.creator_email} closed={sel.outcome !== null} onSent={load} />
               </>
             ) : (
@@ -301,7 +328,20 @@ function WhyPanel({ invitations, why }: { invitations: Invitation[]; why: Map<st
                         <td className="nowrap">
                           <span className="rule">{why.get(i.invite_id)?.rule ?? "-"}</span>
                         </td>
-                        <td>{capital(why.get(i.invite_id)?.reason ?? i.escalation_reason ?? "")}</td>
+                        <td>
+                          {capital(why.get(i.invite_id)?.reason ?? i.escalation_reason ?? "")}
+                          {i.outcome === "ESCALATED" && (
+                            <div className="small">
+                              {i.resolution ? (
+                                <span className={i.resolution === "APPROVED" ? "c-ok" : "c-bad"}>
+                                  {i.resolution === "APPROVED" ? `Manager approved at ${inr(i.resolved_fee)}` : "Manager declined"}
+                                </span>
+                              ) : (
+                                <span className="needs">Needs your decision</span>
+                              )}
+                            </div>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -318,6 +358,28 @@ function WhyPanel({ invitations, why }: { invitations: Invitation[]; why: Map<st
       </section>
       <Rubric />
     </>
+  );
+}
+
+function PendingDecisions({ invitations, onPick }: { invitations: Invitation[]; onPick: (id: string) => void }) {
+  const pending = invitations.filter((i) => i.outcome === "ESCALATED" && !i.resolution);
+  if (!pending.length) return null;
+  return (
+    <div className="attention">
+      <div>
+        <strong>
+          {pending.length} escalation{pending.length === 1 ? "" : "s"} need{pending.length === 1 ? "s" : ""} your decision
+        </strong>
+        <div className="small muted">Approve at a fee up to the max, or decline. The app emails the creator for you.</div>
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {pending.map((i) => (
+          <button key={i.invite_id} className="chip" onClick={() => onPick(i.invite_id)}>
+            {i.invite_id} · {i.creator_name}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -410,7 +472,7 @@ function BoardHeader({ run }: { run: RunView }) {
   );
 }
 
-function InvitationDetail({ inv, events, messages }: { inv: Invitation; events: EventRow[]; messages: Message[] }) {
+function InvitationDetail({ inv, events, messages, children }: { inv: Invitation; events: EventRow[]; messages: Message[]; children?: React.ReactNode }) {
   return (
     <div>
       <h3>
@@ -420,6 +482,7 @@ function InvitationDetail({ inv, events, messages }: { inv: Invitation; events: 
         {inv.creator_email} · {inv.deliverables} · post by {inv.post_deadline}
       </div>
       {inv.escalation_reason && <p className="alert alert-warn small">{inv.escalation_reason}</p>}
+      {children}
 
       <h4>Email thread</h4>
       {messages.length === 0 && <p className="muted small">No emails yet.</p>}

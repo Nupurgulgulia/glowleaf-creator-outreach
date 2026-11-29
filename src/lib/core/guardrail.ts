@@ -14,6 +14,8 @@ export interface GuardInvitation {
   counter_count: number;
   standard_fee_snapshot: number;
   max_fee_snapshot: number;
+  /** Set once a manager has decided an escalation (APPROVED / DECLINED). */
+  resolution?: string | null;
 }
 
 export interface GuardMessage {
@@ -43,7 +45,8 @@ export function allowedFees(inv: GuardInvitation, ctx: GuardContext): Set<number
   return s;
 }
 
-const CREATOR_KINDS: TemplateKind[] = ["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD"];
+const CREATOR_KINDS: TemplateKind[] = ["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD", "RESOLVE_CONFIRM", "RESOLVE_DECLINE"];
+const RESOLVE_KINDS: TemplateKind[] = ["RESOLVE_CONFIRM", "RESOLVE_DECLINE"];
 
 export function checkCreatorMessage(inv: GuardInvitation, msg: GuardMessage, ctx: GuardContext): GuardResult {
   if (!CREATOR_KINDS.includes(msg.kind)) return { allow: false, reason: `${msg.kind} is not a creator email` };
@@ -53,8 +56,12 @@ export function checkCreatorMessage(inv: GuardInvitation, msg: GuardMessage, ctx
   if (inv.do_not_contact) return { allow: false, reason: "creator asked not to be contacted" };
   if (!msg.subject.startsWith(`[${inv.invite_id}]`)) return { allow: false, reason: "subject does not start with the invite tag" };
 
-  // Closed invitations get at most the one closing note that matches their outcome.
-  if (inv.outcome !== null) {
+  // A manager decision on an escalation is the one email allowed after the hold note, and only once.
+  if (RESOLVE_KINDS.includes(msg.kind)) {
+    if (inv.outcome !== "ESCALATED") return { allow: false, reason: "only an escalated invitation can be resolved" };
+    if (inv.resolution) return { allow: false, reason: `escalation already resolved (${inv.resolution})` };
+  } else if (inv.outcome !== null) {
+    // Closed invitations get at most the one closing note that matches their outcome.
     const closingNote =
       (msg.kind === "CONFIRM" && inv.outcome === "CONFIRMED") ||
       (msg.kind === "DECLINE" && inv.outcome === "DECLINED") ||

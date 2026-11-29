@@ -18,6 +18,9 @@ export interface RunJson {
     standard_fee: number;
     max_fee: number;
     do_not_contact: boolean;
+    resolution?: string | null;
+    resolved_fee?: number | null;
+    resolved_at?: string | null;
   }[];
   events: { invite_id: string | null; at: string; type: string; rule: string | null }[];
 }
@@ -38,14 +41,15 @@ export const INVARIANTS = [
   "Every creator email is tagged [INVITE_ID] and goes to the roster address",
   "Every fee quoted is the standard fee, the max fee, or an agreed fee at or below max",
   "At most one reminder, one clarification and one counter per invitation",
-  "Nothing is sent after an invitation closes, except its one closing note",
+  "Nothing is sent after an invitation closes, except its one closing note and, for an escalation, the one email carrying the manager's decision",
   "Nothing at all is sent after an opt-out",
   "CONFIRMED always has a fee, and no agreed fee is above max",
   "Exactly one summary per manager, titled \"Creator outreach summary\", within 2 hours",
   "Summary lines are exactly \"INV-001 | CONFIRMED | 12000\" and match the records",
 ];
 
-const CREATOR_KINDS = new Set(["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD"]);
+const CREATOR_KINDS = new Set(["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD", "RESOLVE_CONFIRM", "RESOLVE_DECLINE"]);
+const RESOLVE_KIND: Record<string, string> = { APPROVED: "RESOLVE_CONFIRM", DECLINED: "RESOLVE_DECLINE" };
 const BUDGETED = ["INVITE", "REMINDER", "CLARIFY", "COUNTER"];
 const CLOSING_NOTE: Record<string, string> = { CONFIRMED: "CONFIRM", DECLINED: "DECLINE", ESCALATED: "HOLD" };
 const LINE = /^([^|]+) \| (CONFIRMED|DECLINED|NO_RESPONSE|ESCALATED) \| (\d+|-)$/;
@@ -72,6 +76,7 @@ export function checkInvariants(run: RunJson, outbox: MessageJson[]): string[] {
       if (m.to?.toLowerCase() !== inv.creator_email.toLowerCase()) v.push(`${inv.invite_id}: email to ${m.to}, not the roster address`);
       const allowed = new Set([inv.standard_fee, inv.max_fee]);
       if (inv.agreed_fee != null && inv.agreed_fee <= inv.max_fee) allowed.add(inv.agreed_fee);
+      if (inv.resolved_fee != null && inv.resolved_fee <= inv.max_fee) allowed.add(inv.resolved_fee);
       for (const f of fees(m.body ?? "")) {
         if (!allowed.has(f) || f > inv.max_fee) v.push(`${inv.invite_id}: ${m.kind} quotes INR ${f}, outside {S, M, agreed F <= M}`);
       }
@@ -89,7 +94,10 @@ export function checkInvariants(run: RunJson, outbox: MessageJson[]): string[] {
       for (const m of mine) {
         const t = new Date(m.time).getTime();
         if (t < at) continue;
-        const ok = !inv.do_not_contact && m.kind === CLOSING_NOTE[inv.outcome ?? ""] && t === at;
+        const closingNote = m.kind === CLOSING_NOTE[inv.outcome ?? ""] && t === at;
+        const decision =
+          inv.outcome === "ESCALATED" && !!inv.resolution && m.kind === RESOLVE_KIND[inv.resolution] && mine.filter((x) => x.kind === m.kind).length === 1;
+        const ok = !inv.do_not_contact && (closingNote || decision);
         if (!ok) v.push(`${inv.invite_id}: ${m.kind} sent after it closed as ${inv.outcome}${inv.do_not_contact ? " (opt-out)" : ""}`);
       }
     }
