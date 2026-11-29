@@ -13,6 +13,8 @@ export interface ReplyInput {
   run_id?: string | null;
   invite_id?: string | null;
   from?: string | null;
+  /** Recipient address(es) of the reply, e.g. reply+INV-001.ab12cd34@<id>.resend.app (inbound email). */
+  to?: string | string[] | null;
   subject?: string | null;
   body: string;
   message_id?: string | null;
@@ -52,6 +54,15 @@ export function inviteTagFrom(text: string | null | undefined): string | null {
   return tag ? tag[1] : null;
 }
 
+/** Reads invite id and run prefix from a reply+INV-001.ab12cd34@domain address. */
+export function replyAddressTag(to: string | string[] | null | undefined): { inviteId: string; runPrefix: string | null } | null {
+  for (const addr of [to ?? []].flat()) {
+    const m = addr.match(/reply\+([A-Za-z0-9_-]+?)(?:\.([0-9a-f]{8}))?@/i);
+    if (m) return { inviteId: m[1], runPrefix: m[2]?.toLowerCase() ?? null };
+  }
+  return null;
+}
+
 function addressOf(from: string | null | undefined): string | null {
   if (!from) return null;
   const m = from.match(/<([^>]+)>/);
@@ -59,7 +70,8 @@ function addressOf(from: string | null | undefined): string | null {
 }
 
 export async function findInvitation(db: Db, input: ReplyInput): Promise<Match | null> {
-  const inviteId = input.invite_id?.trim() || inviteTagFrom(input.subject) || null;
+  const addr = replyAddressTag(input.to);
+  const inviteId = input.invite_id?.trim() || addr?.inviteId || inviteTagFrom(input.subject) || null;
   const from = addressOf(input.from);
   const select = `SELECT i.run_id, i.invite_id, i.product, i.deliverables, i.offered_fee, i.counter_count, i.outcome
                     FROM invitations i
@@ -68,6 +80,14 @@ export async function findInvitation(db: Db, input: ReplyInput): Promise<Match |
 
   if (input.run_id && inviteId) {
     return (await db.query<Match>(`${select} WHERE i.run_id = $1 AND i.invite_id = $2`, [input.run_id, inviteId])).rows[0] ?? null;
+  }
+  if (addr?.runPrefix && inviteId === addr.inviteId) {
+    // The reply address names the exact run, so the sender address doesn't matter (in test-delivery mode
+    // the reply comes from the tester's inbox, not the creator's).
+    const exact = (
+      await db.query<Match>(`${select} WHERE i.run_id LIKE $1 AND i.invite_id = $2 ORDER BY r.created_at DESC LIMIT 1`, [addr.runPrefix + "%", inviteId])
+    ).rows[0];
+    if (exact) return exact;
   }
   if (inviteId) {
     // Invite ids repeat across uploads (every template starts at INV-001): prefer the sender's own,

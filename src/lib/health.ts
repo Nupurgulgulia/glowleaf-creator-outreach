@@ -8,7 +8,8 @@ export function healthReport(now: Date = new Date()) {
     service: "glowleaf-creator-outreach",
     version: APP_VERSION,
     time: now.toISOString(),
-    mail_mode: config.dryRun ? "DRY_RUN" : "LIVE",
+    mail_mode: config.dryRun || !config.hasResend ? "DRY_RUN" : process.env.MAIL_TEST_RECIPIENT ? "TEST_DELIVERY" : "LIVE",
+    inbound: { reply_domain: Boolean(process.env.REPLY_DOMAIN), webhook_signed: Boolean(process.env.RESEND_WEBHOOK_SECRET) },
     configured: {
       database: config.hasDatabase,
       classifier: config.hasAnthropic,

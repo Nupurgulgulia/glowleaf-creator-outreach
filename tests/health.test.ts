@@ -5,6 +5,8 @@ import { GET } from "@/app/api/health/route";
 describe("health", () => {
   beforeEach(() => {
     delete process.env.DRY_RUN;
+    delete process.env.MAIL_TEST_RECIPIENT;
+    delete process.env.RESEND_API_KEY;
   });
 
   it("reports ok and defaults to DRY_RUN mail mode", () => {
@@ -16,7 +18,13 @@ describe("health", () => {
 
   it("switches to LIVE when DRY_RUN=false", () => {
     process.env.DRY_RUN = "false";
+    expect(healthReport().mail_mode).toBe("DRY_RUN"); // no key yet
+    process.env.RESEND_API_KEY = "re_test";
     expect(healthReport().mail_mode).toBe("LIVE");
+    process.env.MAIL_TEST_RECIPIENT = "me@example.com";
+    expect(healthReport().mail_mode).toBe("TEST_DELIVERY");
+    delete process.env.RESEND_API_KEY;
+    delete process.env.MAIL_TEST_RECIPIENT;
   });
 
   it("GET /api/health returns 200 JSON", async () => {

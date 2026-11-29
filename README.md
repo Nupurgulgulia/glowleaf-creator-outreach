@@ -26,7 +26,8 @@ npm test
 - [x] Step 4: policy engine, state machine, executor (row locks, guardrail, escalation email), golden run with structured replies
 - [x] Step 5: reply cleaner, amount parser, rules + Claude classifier with cross-checks, POST /api/replies, reply simulator, 41-reply golden set
 - [x] Step 6: timers (exactly-once), tick worker, hard stop, completion detector, summary email, invariant checker, live golden run
-- [ ] Steps 7 to 8: see build plan
+- [x] Step 7: real mail via Resend (retries with backoff, idempotency keys, threading headers), test-delivery mode, inbound email webhook
+- [ ] Step 8: polish, CI, demo script
 
 ## API (so far)
 `POST /api/runs` accepts the workbook as multipart `file` (any single file field works), JSON
@@ -43,6 +44,24 @@ Error codes: `FILE_UNREADABLE`, `MISSING_SHEET`, `MISSING_COLUMN`, `EMPTY_INVITA
 `POST /api/replies` takes `{"invite_id": "INV-001", "from": "creator@example.com", "body": "Can you do 12k?", "subject"?: "...", "message_id"?: "...", "run_id"?: "..."}`
 and returns 202 with the rule applied, 200 for a duplicate `message_id`, 404 for an unknown invitation, and 409 when the
 invitation is already closed (the reply is logged, nothing is sent). Without `ANTHROPIC_API_KEY` the rule-based classifier is used.
+
+## Email
+- `DRY_RUN=true` (default) records every email in the outbox and sends nothing.
+- `DRY_RUN=false` + `RESEND_API_KEY` sends through Resend. Each send is retried up to 3 times (backoff on 429/5xx/network
+  errors) with a stable `Idempotency-Key`, so a retry never produces a second copy. A send that still fails escalates the
+  invitation to the manager instead of leaving the creator waiting.
+- Every email in a conversation carries `Message-ID`, `In-Reply-To` and `References` so it threads in the inbox.
+- **Test-delivery mode** (`MAIL_TEST_RECIPIENT`): without a verified domain Resend only delivers to the account owner, so
+  every email goes to that inbox, with "(for creator@...)" in the subject and a note at the top. The outbox and the summary
+  still show the real recipients. Unset it once a domain is verified.
+
+### Replies by email
+Invitations set `Reply-To: reply+INV-001.<run8>@REPLY_DOMAIN`. Use your Resend receiving address domain
+(`<id>.resend.app`, Emails > Receiving > ... > Receiving address; no domain needed) or a verified domain.
+Add a Resend webhook for `email.received` pointing at `POST /api/inbound/email` and put its signing secret in
+`RESEND_WEBHOOK_SECRET`. The webhook verifies the signature, fetches the reply from Resend, matches it by the reply+ address
+(then subject tag, then sender) and runs it through the same path as `POST /api/replies`. Resend retries are deduplicated
+by email id. In test-delivery mode, replying from the tester inbox counts as the creator named in "(for ...)".
 
 ## Scheduling
 Timers advance whenever the app is used: every `GET /api/runs/{id}`, every run-board poll (every 3 s), every reply and every

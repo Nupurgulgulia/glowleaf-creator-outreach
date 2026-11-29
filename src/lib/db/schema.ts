@@ -100,4 +100,8 @@ CREATE TABLE IF NOT EXISTS events (
   payload    jsonb NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX IF NOT EXISTS events_run_idx ON events (run_id, at);
+
+-- Step 7: threading and test-delivery bookkeeping (idempotent for existing databases).
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS rfc_message_id text;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS delivered_to text;
 `;
