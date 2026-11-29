@@ -15,8 +15,10 @@ export default function Home() {
     <>
       <section className="hero">
         <div>
-          <span className="eyebrow">Creator outreach</span>
-          <h1>Every creator invited, negotiated and closed in under two hours.</h1>
+          <span className="eyebrow">Creator outreach · 9 days → 2 hours</span>
+          <h1>
+            Every creator, invited and closed <span className="gold">before lunch.</span>
+          </h1>
           <p className="lead">
             Plain code decides every fee and every email; the language model only reads replies. Each invitation ends
             CONFIRMED, DECLINED, NO_RESPONSE or ESCALATED.
@@ -41,7 +43,7 @@ export default function Home() {
         <UploadCard />
         <RecentRuns />
       </div>
-      <p className="muted small">
+      <p className="muted small" style={{ marginTop: 8 }}>
         Service status: <a href="/api/health">/api/health</a>
       </p>
     </>

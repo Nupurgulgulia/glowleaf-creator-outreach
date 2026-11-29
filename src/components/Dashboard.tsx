@@ -311,8 +311,10 @@ export function Dashboard() {
     <div className={loading && data ? "" : undefined}>
       <div className="dash-head">
         <div>
-          <span className="eyebrow">Dashboard</span>
-          <h1>Creator outreach at a glance</h1>
+          <span className="eyebrow">Dashboard · live</span>
+          <h1>
+            Creator outreach <span className="gold">at a glance</span>
+          </h1>
           <div className="muted small">
             {fmtInt(v.runs.length)} upload{v.runs.length === 1 ? "" : "s"} · {fmtInt(v.invs.length)} invitations · updated {shortTime(data.generated_at)}
           </div>
@@ -342,13 +344,30 @@ export function Dashboard() {
       </div>
 
       <div className={loading ? "" : undefined}>
+        <div className="dash-top">
+          <div className="hero-metric" role="group" aria-label="Confirmation rate">
+            <div className="hm-top">
+              <span className="hm-chip">{campaign === "ALL" ? "All campaigns" : campaign}</span>
+              <span className="hm-chip">{RANGES.find((r) => r.key === range)?.label}</span>
+            </div>
+            <div>
+              <div className="hm-value">{v.closed ? Math.round((v.outcomes.CONFIRMED / v.closed) * 100) : 0}%</div>
+              <div className="hm-cap">Confirmation rate</div>
+            </div>
+            <div className="hm-foot">
+              <span>{fmtInt(v.outcomes.CONFIRMED)} of {fmtInt(v.closed)} closed</span>
+              <span>{fmtInrCompact(v.agreed)} agreed</span>
+              <span>{fmtInt(v.outcomes.OPEN)} open</span>
+            </div>
+          </div>
         <div className="kpis">
           <Kpi label="Invitations sent" value={fmtInt(v.invs.length)} sub={`${fmtInt(v.goodRuns.length)} runs · ${fmtInt(v.outcomes.OPEN)} still open`} spark={sparkRuns.map((r) => runInvs(r).length)} />
-          <Kpi label="Confirmation rate" value={pct(v.outcomes.CONFIRMED, v.closed)} sub={`${fmtInt(v.outcomes.CONFIRMED)} of ${fmtInt(v.closed)} closed`} spark={sparkRuns.map((r) => rateOf(runInvs(r)))} color="var(--o-confirmed)" />
           <Kpi label="Agreed fees" value={fmtInrCompact(v.agreed)} sub={v.confirmed.length ? `avg ${fmtInr(v.agreed / v.confirmed.length)} per creator` : "no confirmations yet"} spark={sparkRuns.map((r) => runInvs(r).filter((i) => i.outcome === "CONFIRMED").reduce((a, i) => a + (i.agreed_fee ?? 0), 0))} />
           <Kpi label="Budget kept under max" value={fmtInrCompact(v.headroom)} sub={`${fmtInt(v.atStandard)} of ${fmtInt(v.confirmed.length)} at or below standard`} />
           <Kpi label="Reply rate" value={pct(v.replied, v.invs.length)} sub={`${fmtInt(v.replied)} creators replied`} spark={sparkRuns.map((r) => { const l = runInvs(r); return l.length ? (l.filter((i) => i.replied).length / l.length) * 100 : 0; })} />
           <Kpi label="Median time to close" value={minutes(medianClose)} sub="from upload to final outcome" />
+          <Kpi label="Waiting for you" value={fmtInt(pending.length)} sub={pending.length ? "escalations need a decision" : "no decisions pending"} />
+        </div>
         </div>
 
         {pending.length > 0 && (
@@ -383,7 +402,32 @@ export function Dashboard() {
             sub={`Where all ${fmtInt(v.invs.length)} invitations ended up`}
             table={{ head: ["Outcome", "Invitations", "Share"], rows: outcomeParts.map((p) => [p.label, p.value, pct(p.value, v.invs.length)]), numeric: [false, true, true] }}
           >
-            {v.invs.length ? <SegmentedBar parts={outcomeParts} tall /> : <EmptyMsg />}
+            {v.invs.length ? (
+              <>
+                <SegmentedBar parts={outcomeParts} tall />
+                <div className="tiny muted" style={{ margin: "14px 0 4px", fontFamily: "var(--font-mono)", letterSpacing: ".1em", textTransform: "uppercase" }}>
+                  Every invitation · one dot each · click to open
+                </div>
+                <div className="dotgrid" role="list">
+                  {v.invs.map((i) => {
+                    const key = i.outcome ?? "OPEN";
+                    const label = `${i.invite_id} · ${i.creator_name} · ${key.replace("_", " ").toLowerCase()}${i.agreed_fee ? ` · ${fmtInr(i.agreed_fee)}` : ""}`;
+                    return (
+                      <button
+                        key={`${i.run_id}:${i.invite_id}`}
+                        role="listitem"
+                        title={label}
+                        aria-label={label}
+                        style={{ ["--dot" as string]: COLOR[key] }}
+                        onClick={() => router.push(`/runs/${i.run_id}?invite=${encodeURIComponent(i.invite_id)}`)}
+                      />
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <EmptyMsg />
+            )}
           </ChartCard>
 
           <ChartCard
