@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ReplySimulator } from "./ReplySimulator";
 import { DecisionPanel } from "./DecisionPanel";
+import { EmailPreview } from "./EmailPreview";
 import { Rubric } from "./Rubric";
 import { OUTCOME_ORDER, RUBRIC } from "@/lib/rubric";
 import { OUTCOME_SERIES, SegmentedBar, fmtInr } from "./charts";
@@ -492,7 +493,7 @@ function InvitationDetail({ inv, events, messages, children }: { inv: Invitation
             {m.direction === "IN" ? `From ${m.from}` : `To ${m.to}`} · {m.kind} · {time(m.time)}
           </div>
           <div className="bubble-subject">{m.subject}</div>
-          <pre className="bubble-body">{m.body}</pre>
+          {m.direction === "OUT" ? <EmailPreview kind={m.kind} subject={m.subject} body={m.body} /> : <pre className="bubble-body">{m.body}</pre>}
         </div>
       ))}
 
@@ -511,43 +512,74 @@ function InvitationDetail({ inv, events, messages, children }: { inv: Invitation
 }
 
 function MessageList({ messages }: { messages: Message[] }) {
+  const [open, setOpen] = useState<number | null>(null);
   if (messages.length === 0) return <p className="muted small">No emails yet.</p>;
+  const shown = messages.find((m) => m.id === open) ?? null;
   return (
-    <div className="panel">
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Dir</th>
-            <th>Kind</th>
-            <th>To / from</th>
-            <th>Subject</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {messages.map((m) => (
-            <tr key={m.id} title={m.body}>
-              <td className="nowrap">{time(m.time)}</td>
-              <td>{m.direction}</td>
-              <td>
-                <code>{m.kind}</code>
-              </td>
-              <td>
-                {m.direction === "IN" ? m.from : m.to}
-                {m.delivered_to && m.direction === "OUT" && m.delivered_to.toLowerCase() !== (m.to ?? "").toLowerCase() && (
-                  <div className="muted small">test copy to {m.delivered_to}</div>
-                )}
-              </td>
-              <td>{m.subject}</td>
-              <td>
-                <span className={`pill pill-${m.status.toLowerCase()}`}>{m.status}</span>
-                {m.error && <div className="small muted">{m.error}</div>}
-              </td>
+    <div className="mail-split">
+      <div className="panel mail-list">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Email</th>
+              <th>To / from</th>
+              <th>Status</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {messages.map((m) => (
+              <Fragment key={m.id}>
+              <tr
+                className={`mail-row ${open === m.id ? "mail-row-on" : ""}`}
+                tabIndex={0}
+                onClick={() => setOpen(m.id)}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(m.id)}
+              >
+                <td className="nowrap">{time(m.time)}</td>
+                <td>
+                  <div className="mail-subject">{m.subject}</div>
+                  <div className="tiny muted">
+                    {m.direction === "IN" ? "Reply received" : m.kind.replace(/_/g, " ").toLowerCase()}
+                    {m.invite_id ? ` · ${m.invite_id}` : ""}
+                  </div>
+                </td>
+                <td>
+                  {m.direction === "IN" ? m.from : m.to}
+                  {m.delivered_to && m.direction === "OUT" && m.delivered_to.toLowerCase() !== (m.to ?? "").toLowerCase() && (
+                    <div className="muted tiny">test copy to {m.delivered_to}</div>
+                  )}
+                </td>
+                <td>
+                  <span className={`pill pill-${m.status.toLowerCase()}`}>{m.status}</span>
+                  {m.error && <div className="tiny muted">{m.error}</div>}
+                </td>
+              </tr>
+              {open === m.id && (
+                <tr className="mail-inline">
+                  <td colSpan={4}>
+                    {m.direction === "OUT" ? <EmailPreview kind={m.kind} subject={m.subject} body={m.body} /> : <pre className="bubble-body">{m.body}</pre>}
+                  </td>
+                </tr>
+              )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <aside className="panel mail-view">
+        {shown ? (
+          <>
+            <div className="small muted">
+              {shown.direction === "IN" ? `From ${shown.from}` : `To ${shown.to}`} · {time(shown.time)}
+            </div>
+            <div className="bubble-subject" style={{ fontSize: 15 }}>{shown.subject}</div>
+            {shown.direction === "OUT" ? <EmailPreview kind={shown.kind} subject={shown.subject} body={shown.body} /> : <pre className="bubble-body">{shown.body}</pre>}
+          </>
+        ) : (
+          <p className="muted small">Select an email to see it the way the recipient does.</p>
+        )}
+      </aside>
     </div>
   );
 }

@@ -9,11 +9,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
 import type { TemplateKind } from "./templates";
+import { testNoticeHtml } from "./html";
 
 export interface OutgoingMail {
   to: string;
   subject: string;
   text: string;
+  /** Formatted version, rendered from `text` by the outbox. Sent alongside the plain text. */
+  html?: string;
   kind: TemplateKind;
   replyTo?: string;
   headers?: Record<string, string>;
@@ -44,13 +47,14 @@ export function testRecipient(): string | null {
 }
 
 /** The copy that actually goes out. In test-delivery mode it is readdressed and labelled with the real recipient. */
-export function deliveredCopy(mail: OutgoingMail): { to: string; subject: string; text: string } {
+export function deliveredCopy(mail: OutgoingMail): { to: string; subject: string; text: string; html?: string } {
   const redirect = testRecipient();
-  if (!redirect || redirect.toLowerCase() === mail.to.toLowerCase()) return { to: mail.to, subject: mail.subject, text: mail.text };
+  if (!redirect || redirect.toLowerCase() === mail.to.toLowerCase()) return { to: mail.to, subject: mail.subject, text: mail.text, html: mail.html };
   const note =
     `[Test delivery: this email was addressed to ${mail.to}. ` +
     (mail.replyTo ? `Reply to it and the app will treat your reply as coming from ${mail.to}.]` : `It was sent to you because no sending domain is verified yet.]`);
-  return { to: redirect, subject: `${mail.subject} (for ${mail.to})`, text: `${note}\n\n${mail.text}` };
+  const html = mail.html?.replace("<!--NOTICE-->", testNoticeHtml(mail.to, Boolean(mail.replyTo)));
+  return { to: redirect, subject: `${mail.subject} (for ${mail.to})`, text: `${note}\n\n${mail.text}`, html };
 }
 
 export async function sendMail(mail: OutgoingMail): Promise<SendResult> {
@@ -74,6 +78,7 @@ async function sendViaResend(mail: OutgoingMail): Promise<SendResult> {
     to: [copy.to],
     subject: copy.subject,
     text: copy.text,
+    ...(copy.html ? { html: copy.html } : {}),
     reply_to: mail.replyTo,
     headers: mail.headers,
   });

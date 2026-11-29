@@ -5,6 +5,7 @@
  */
 import type { Queryable } from "@/lib/db/client";
 import { sendMail, type OutgoingMail, type SendResult } from "./sender";
+import { renderEmailHtml } from "./html";
 
 export interface DeliverInput extends OutgoingMail {
   runId: string | null;
@@ -46,7 +47,8 @@ export async function deliver(q: Queryable, m: DeliverInput): Promise<SendResult
   if (m.runId) headers["X-Glowleaf-Run"] = m.runId;
   if (m.inviteId) headers["X-Glowleaf-Invite"] = m.inviteId;
 
-  const result = await sendMail({ ...m, headers, idempotencyKey: m.idempotencyKey ?? `${m.runId}|${messageId}` });
+  const html = m.html ?? renderEmailHtml({ kind: m.kind, subject: m.subject, text: m.text });
+  const result = await sendMail({ ...m, html, headers, idempotencyKey: m.idempotencyKey ?? `${m.runId}|${messageId}` });
   await q.query(
     `INSERT INTO messages (run_id, invite_id, direction, kind, from_addr, to_addr, subject, body_text, provider_message_id,
                            status, error, rfc_message_id, in_reply_to, delivered_to)
