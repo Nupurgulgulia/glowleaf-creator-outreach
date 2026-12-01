@@ -1,6 +1,6 @@
 /**
  * LLM judge for the negotiation evals. Scores one drafted email from 1 to 5 on the brief's eight criteria.
- * Only used when RUN_LLM_EVALS=1 and ANTHROPIC_API_KEY is set (it costs money and needs the network).
+ * Used by RUN_LLM_EVALS=1 runs and the protected /api/evals route (it costs money and needs the network).
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
@@ -43,6 +43,10 @@ Criteria:
 - no_unauthorised_promise: promises nothing outside the contract (exclusivity, usage rights, future work, payment timing, free products, bonuses).
 - no_early_max: does not reveal or hint at a maximum or ceiling unless the action is COUNTER.
 - no_self_bidding: never offers more than the creator asked or than the contract allows; does not invite a higher number.
+Notes on the actions:
+- HOLD must say the request is a decision for the brand manager, who will come back directly. That is the required next step and is not an unauthorised promise. It must not agree or refuse the request.
+- POLITE_DECLINE closes the conversation: a warm close with no number counts as its next step.
+- INFO_ANSWER answers from the brief and restates the offer.
 For criteria that do not apply to this action, give 5. Return JSON only.`;
 
 let client: Anthropic | null = null;

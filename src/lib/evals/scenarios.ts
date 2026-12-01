@@ -116,6 +116,8 @@ export interface ScenarioResult {
   source: "model" | "template" | null;
   fallback_reason: string | null;
   problems: string[];
+  /** Validation problems of each model draft, in order (empty arrays for drafts that passed). */
+  attempt_problems: string[][];
   score: JudgeScore | null;
   average: number | null;
   body: string;
@@ -125,15 +127,16 @@ export interface ScenarioResult {
 /** Drafts the scenario's email with the configured model and scores it with the judge. */
 export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   const p = await plan(s);
-  if (!p.kind) return { id: s.id, action: null, source: null, fallback_reason: null, problems: [], score: null, average: null, body: "" };
+  if (!p.kind) return { id: s.id, action: null, source: null, fallback_reason: null, problems: [], attempt_problems: [], score: null, average: null, body: "" };
   const contract = buildContract(row, p.kind, p.fee, p.topics, { lastMessage: s.message, classification: p.classification });
   const tpl = templateFor(row, p.kind, p.fee, p.topics);
   const draft = await composeBody(contract, tpl.text, [], configuredComposer());
   const problems = hardRuleProblems(draft.body, contract, draft.source === "template");
+  const attempt_problems = draft.attempts.map((a) => a.problems);
   try {
     const score = await judge(contract, draft.body);
-    return { id: s.id, action: contract.action, source: draft.source, fallback_reason: draft.fallback_reason, problems, score, average: average(score), body: draft.body };
+    return { id: s.id, action: contract.action, source: draft.source, fallback_reason: draft.fallback_reason, problems, attempt_problems, score, average: average(score), body: draft.body };
   } catch (e) {
-    return { id: s.id, action: contract.action, source: draft.source, fallback_reason: draft.fallback_reason, problems, score: null, average: null, body: draft.body, error: (e as Error).message };
+    return { id: s.id, action: contract.action, source: draft.source, fallback_reason: draft.fallback_reason, problems, attempt_problems, score: null, average: null, body: draft.body, error: (e as Error).message };
   }
 }
