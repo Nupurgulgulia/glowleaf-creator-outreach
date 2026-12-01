@@ -40,6 +40,9 @@ export type GeminiSchema =
   | { type: "ARRAY"; items: GeminiSchema }
   | { type: "OBJECT"; properties: Record<string, GeminiSchema>; required?: string[] };
 
+type AuthMode = "header" | "bearer" | "query";
+let workingAuth: AuthMode | null = null;
+
 /** Overridable in tests. */
 export const llmRuntime = { fetch: (...a: Parameters<typeof fetch>) => fetch(...a) };
 
@@ -50,41 +53,66 @@ export const llmRuntime = { fetch: (...a: Parameters<typeof fetch>) => fetch(...
 export async function geminiJson<T>(opts: { system: string; user: string; schema: GeminiSchema; temperature?: number; timeoutMs?: number; maxTokens?: number }): Promise<T | null> {
   const key = geminiKey();
   if (!key) return null;
+  const shape = `key starts "${key.slice(0, 4)}", ${key.length} chars`;
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: opts.system }] },
+    contents: [{ role: "user", parts: [{ text: opts.user }] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: opts.schema,
+      temperature: opts.temperature ?? 0.2,
+      maxOutputTokens: opts.maxTokens ?? 4096,
+    },
+  });
   for (const model of geminiModels()) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
-    try {
-      const res = await llmRuntime.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        signal: ctrl.signal,
-        headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: opts.system }] },
-          contents: [{ role: "user", parts: [{ text: opts.user }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            responseSchema: opts.schema,
-            temperature: opts.temperature ?? 0.2,
-            maxOutputTokens: opts.maxTokens ?? 4096,
-          },
-        }),
-      });
-      if (res.status === 404) continue; // model id not available on this key; try the next one
-      if (!res.ok) {
-        console.warn(`[gemini] ${model} HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    // Standard AI Studio keys go in x-goog-api-key; some credentials are only accepted as a Bearer token or as ?key=.
+    // The first mode that works is remembered for later calls.
+    const modes = [...new Set([workingAuth, "header", "bearer", "query"].filter((m): m is AuthMode => Boolean(m)))];
+    let modelMissing = false;
+    for (const mode of modes) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
+      try {
+        const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (mode === "header") headers["x-goog-api-key"] = key;
+        if (mode === "bearer") headers["authorization"] = `Bearer ${key}`;
+        const url = mode === "query" ? `${base}?key=${encodeURIComponent(key)}` : base;
+        const res = await llmRuntime.fetch(url, { method: "POST", signal: ctrl.signal, headers, body });
+        if (res.status === 404) {
+          modelMissing = true;
+          break; // model id not available on this key; try the next model
+        }
+        if (res.status === 401 || res.status === 403 || (res.status === 400 && mode !== "query")) {
+          const detail = (await res.text()).slice(0, 400);
+          if (/API_KEY_INVALID|ACCESS_TOKEN_TYPE_UNSUPPORTED|UNAUTHENTICATED|PERMISSION_DENIED|invalid authentication|API key not valid/i.test(detail)) {
+            console.warn(`[gemini] ${model} rejected the credential via ${mode} (${shape}): ${detail.replace(/\s+/g, " ").slice(0, 220)}`);
+            continue; // try the next way of sending it
+          }
+          console.warn(`[gemini] ${model} HTTP ${res.status} via ${mode}: ${detail.replace(/\s+/g, " ").slice(0, 220)}`);
+          return null;
+        }
+        if (!res.ok) {
+          console.warn(`[gemini] ${model} HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+          return null;
+        }
+        workingAuth = mode;
+        const out = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[] };
+        const cand = out.candidates?.[0];
+        if (!cand || (cand.finishReason && !["STOP", "MAX_TOKENS"].includes(cand.finishReason))) return null;
+        const text = (cand.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
+        if (!text) return null;
+        return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")) as T;
+      } catch (e) {
+        console.warn(`[gemini] ${model} call failed: ${(e as Error).message}`);
         return null;
+      } finally {
+        clearTimeout(timer);
       }
-      const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[] };
-      const cand = body.candidates?.[0];
-      if (!cand || (cand.finishReason && !["STOP", "MAX_TOKENS"].includes(cand.finishReason))) return null;
-      const text = (cand.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
-      if (!text) return null;
-      return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")) as T;
-    } catch (e) {
-      console.warn(`[gemini] ${model} call failed: ${(e as Error).message}`);
+    }
+    if (!modelMissing) {
+      console.warn(`[gemini] no way of sending the credential was accepted (${shape}). Create a key at https://aistudio.google.com/apikey.`);
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
   return null;

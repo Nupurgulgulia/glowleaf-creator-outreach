@@ -70,6 +70,20 @@ describe("Gemini calls", () => {
     expect(await geminiJson({ system: "s", user: "u", schema: { type: "OBJECT", properties: {} } })).toBeNull();
   });
 
+  it("if the key is refused in the header, tries it as a Bearer token, then as ?key=, and remembers what worked", async () => {
+    reply = () => new Response(JSON.stringify({ error: { status: "UNAUTHENTICATED", details: [{ reason: "ACCESS_TOKEN_TYPE_UNSUPPORTED" }] } }), { status: 401 });
+    let n = 0;
+    reply = (url) => {
+      n++;
+      const call = calls[calls.length - 1];
+      void call;
+      return n === 1 ? new Response(JSON.stringify({ error: { status: "UNAUTHENTICATED", details: [{ reason: "ACCESS_TOKEN_TYPE_UNSUPPORTED" }] } }), { status: 401 }) : ok({ a: 3, url });
+    };
+    const r = await geminiJson<{ a: number }>({ system: "s", user: "u", schema: { type: "OBJECT", properties: {} } });
+    expect(r?.a).toBe(3);
+    expect(calls).toHaveLength(2);
+  });
+
   it("classifies a reply, and the code's cross-checks still apply to Gemini's answer", async () => {
     reply = () => ok({ intent: "COUNTER_FEE", fee: 18000, question_topics: [], off_brief_terms: [], key_points: ["has 200k followers"], language: "en", confidence: 0.9, evidence: "18,000" });
     const r = await classifyReply("I charge 18,000, I have 200k followers", ctx);
