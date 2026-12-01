@@ -118,4 +118,40 @@ DO $$ BEGIN
     OR (resolution = 'DECLINED' AND outcome = 'ESCALATED' AND resolved_fee IS NULL AND resolved_at IS NOT NULL));
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- v3 mail layer: idempotent PENDING-first sends, raw inbound text, retry counts.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS sequence integer NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS body_raw text;
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS messages_out_once ON messages (run_id, (coalesce(invite_id, '-')), kind, (lower(coalesce(to_addr, ''))), sequence) WHERE direction = 'OUT';
+EXCEPTION WHEN others THEN RAISE NOTICE 'messages_out_once not created: %', SQLERRM;
+END $$;
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS messages_rfc_id_once ON messages (rfc_message_id, direction) WHERE rfc_message_id IS NOT NULL;
+EXCEPTION WHEN others THEN RAISE NOTICE 'messages_rfc_id_once not created: %', SQLERRM;
+END $$;
+
+-- v3 conversation log: per-run sequence numbers, run-less system entries (unmatched mail, poll errors), append-only.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS event_seq bigint NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS seq bigint;
+ALTER TABLE events ALTER COLUMN run_id DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS events_run_seq_idx ON events (run_id, seq);
+CREATE OR REPLACE FUNCTION events_append_only() RETURNS trigger AS $fn$
+BEGIN
+  RAISE EXCEPTION 'events is append-only: % is not allowed', TG_OP;
+END $fn$ LANGUAGE plpgsql;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'events_no_update_delete') THEN
+    CREATE TRIGGER events_no_update_delete BEFORE UPDATE OR DELETE ON events FOR EACH ROW EXECUTE FUNCTION events_append_only();
+  END IF;
+END $$;
+
+-- v3 policy additions: info answers (max 2) and escalation categories.
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS info_answer_count integer NOT NULL DEFAULT 0;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS escalation_category text;
+DO $$ BEGIN
+  ALTER TABLE invitations ADD CONSTRAINT info_answer_cap CHECK (info_answer_count BETWEEN 0 AND 2);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 `;

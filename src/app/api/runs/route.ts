@@ -8,6 +8,7 @@ import { sendQueuedInvites } from "@/lib/runs/outreach";
 import { getRunView, listRuns } from "@/lib/runs/queries";
 import { resolveTiming } from "@/lib/runs/timing";
 import { tickDue } from "@/lib/runs/tick";
+import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,6 +17,7 @@ export const maxDuration = 60;
 /** POST /api/runs — validate the workbook, then create the run and send every invitation. */
 export async function POST(req: Request) {
   try {
+    if (config.mailConfigError) return jsonError(503, "MAIL_NOT_CONFIGURED", config.mailConfigError);
     const upload = await readUpload(req);
     if (!upload.ok) return jsonError(upload.status, upload.code, upload.message);
 

@@ -13,9 +13,40 @@ export function appUrl(): string | null {
   return vercel ? `https://${vercel}` : null;
 }
 
+export type MailProviderName = "gmail" | "resend" | "log";
+
 export const config = {
+  /** Which mail provider sends and receives. Default: Gmail when GMAIL_USER is set, else Resend when its key is set. */
+  get mailProvider(): MailProviderName {
+    const v = process.env.MAIL_PROVIDER?.trim().toLowerCase();
+    if (v === "gmail" || v === "resend" || v === "log") return v;
+    if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) return "gmail";
+    if (process.env.RESEND_API_KEY) return "resend";
+    return "log";
+  },
+  /** live: really send. log_only: record every email, send nothing (MAIL_MODE wins; legacy DRY_RUN is honoured). */
+  get mailMode(): "live" | "log_only" {
+    const v = process.env.MAIL_MODE?.trim().toLowerCase();
+    if (v === "live") return "live";
+    if (v === "log_only") return "log_only";
+    return flag("DRY_RUN", true) ? "log_only" : "live";
+  },
+  /** True when nothing would really be sent (log-only mode, or no provider credentials). */
   get dryRun() {
-    return flag("DRY_RUN", true);
+    return this.mailMode === "log_only" || this.mailProvider === "log";
+  },
+  get isProduction() {
+    return process.env.VERCEL_ENV === "production" || process.env.APP_ENV === "production";
+  },
+  /** Production must really send email unless ALLOW_LOG_ONLY=true. */
+  get mailConfigError(): string | null {
+    if (!this.isProduction || flag("ALLOW_LOG_ONLY", false)) return null;
+    if (this.mailMode === "log_only") return "MAIL_MODE is log_only in production; set MAIL_MODE=live (or ALLOW_LOG_ONLY=true).";
+    if (this.mailProvider === "log") return "No mail provider is configured in production; set GMAIL_USER and GMAIL_APP_PASSWORD.";
+    return null;
+  },
+  get senderName() {
+    return process.env.SENDER_NAME?.trim() || "Team Glowleaf";
   },
   get confirmBelowStandardAtAsk() {
     return flag("CONFIRM_BELOW_STANDARD_AT_ASK", true);
@@ -31,5 +62,8 @@ export const config = {
   },
   get hasResend() {
     return Boolean(process.env.RESEND_API_KEY);
+  },
+  get hasGmail() {
+    return Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);
   },
 };

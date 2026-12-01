@@ -1,15 +1,17 @@
 /**
- * E1 mail sender.
- * - DRY_RUN (the default) or no RESEND_API_KEY: nothing leaves the server; the caller records the message in the outbox.
- * - MAIL_TEST_RECIPIENT set: every email is actually delivered to that one inbox (Resend without a verified domain can
- *   only deliver to the account owner). The delivered copy says who it was really for; the outbox keeps the real recipient.
- * - Retries: up to 3 attempts with backoff on 429, 5xx and network errors. Every send carries an Idempotency-Key, so a
- *   retry (or a re-run of the same step) can never produce a second copy at Resend.
+ * E1 mail sender: sends one email through the configured provider (Gmail, Resend or log-only), with retries.
+ * - log-only (MAIL_MODE=log_only, or no provider): nothing leaves the server; the outbox still records the email.
+ * - Retries: up to 3 attempts with backoff on temporary failures (rate limits, 4xx SMTP replies, network errors).
+ *   Permanent failures (e.g. 550 unknown address) stop at once.
+ * - Recipients come only from the caller. The one exception is the optional MAIL_TEST_RECIPIENT redirect, used while
+ *   Resend has no verified domain; it is refused in production unless ALLOW_TEST_RECIPIENT=true, and never used with
+ *   Gmail (which can deliver to any address).
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
 import type { TemplateKind } from "./templates";
 import { testNoticeHtml } from "./html";
+import { fromAddress, getProvider } from "./provider";
 
 export interface OutgoingMail {
   to: string;
@@ -20,7 +22,10 @@ export interface OutgoingMail {
   kind: TemplateKind;
   replyTo?: string;
   headers?: Record<string, string>;
-  /** Stable key for this logical email; same key => Resend sends it at most once (24h). */
+  messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
+  /** Stable key for this logical email; same key => sent at most once. */
   idempotencyKey?: string;
 }
 
@@ -28,7 +33,7 @@ export interface SendResult {
   provider_message_id: string;
   status: "DRY_RUN" | "SENT" | "FAILED";
   error?: string;
-  /** Where the email actually went (differs from `to` in test-delivery mode). */
+  /** Where the email actually went (differs from `to` only in test-delivery mode). */
   delivered_to?: string;
   attempts?: number;
 }
@@ -43,7 +48,10 @@ export const mailRuntime = {
 
 export function testRecipient(): string | null {
   const v = process.env.MAIL_TEST_RECIPIENT?.trim();
-  return v ? v : null;
+  if (!v) return null;
+  if (config.mailProvider === "gmail") return null;
+  if (config.isProduction && !["1", "true", "yes"].includes((process.env.ALLOW_TEST_RECIPIENT ?? "").toLowerCase())) return null;
+  return v;
 }
 
 /** The copy that actually goes out. In test-delivery mode it is readdressed and labelled with the real recipient. */
@@ -58,57 +66,33 @@ export function deliveredCopy(mail: OutgoingMail): { to: string; subject: string
 }
 
 export async function sendMail(mail: OutgoingMail): Promise<SendResult> {
-  if (config.dryRun || !process.env.RESEND_API_KEY) {
-    console.info(`[mail:dry-run] ${mail.kind} to=${mail.to} subject="${mail.subject}"`);
+  if (config.dryRun) {
+    console.info(JSON.stringify({ at: new Date().toISOString(), evt: "mail.log_only", kind: mail.kind, to: mail.to, subject: mail.subject }));
     return { provider_message_id: `dry-${randomUUID()}`, status: "DRY_RUN", delivered_to: mail.to };
   }
-  return sendViaResend(mail);
-}
-
-const retryable = (status: number) => status === 429 || status === 409 || status >= 500;
-
-async function sendViaResend(mail: OutgoingMail): Promise<SendResult> {
+  const provider = await getProvider();
   const copy = deliveredCopy(mail);
-  const key = createHash("sha256")
-    .update(mail.idempotencyKey ?? `${mail.kind}|${mail.to}|${mail.subject}|${mail.text}`)
-    .digest("hex")
-    .slice(0, 64);
-  const payload = JSON.stringify({
-    from: process.env.MAIL_FROM || "Glowleaf <onboarding@resend.dev>",
-    to: [copy.to],
-    subject: copy.subject,
-    text: copy.text,
-    ...(copy.html ? { html: copy.html } : {}),
-    reply_to: mail.replyTo,
-    headers: mail.headers,
-  });
-
+  const messageId = mail.messageId ?? `<${randomUUID()}@outreach.glowleaf>`;
   let lastError = "unknown error";
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    let wait = 500 * 3 ** (attempt - 1); // 0.5s, 1.5s
-    try {
-      const res = await mailRuntime.fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-          "Content-Type": "application/json",
-          "User-Agent": "glowleaf-outreach/1.0",
-          "Idempotency-Key": key,
-        },
-        body: payload,
-      });
-      const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
-      if (res.ok && body.id) return { provider_message_id: body.id, status: "SENT", delivered_to: copy.to, attempts: attempt };
-      lastError = `${body.name ? body.name + ": " : ""}${body.message ?? `HTTP ${res.status}`}`;
-      // A 409 for "same key, different payload" will never succeed; only the concurrent-request 409 is worth retrying.
-      if (!retryable(res.status) || (res.status === 409 && body.name !== "concurrent_idempotent_requests")) break;
-      const retryAfter = Number(res.headers.get("retry-after"));
-      if (retryAfter > 0) wait = Math.min(retryAfter * 1000, 5000);
-    } catch (e) {
-      lastError = (e as Error).message;
-    }
-    if (attempt < MAX_ATTEMPTS) await mailRuntime.sleep(wait);
+    const r = await provider.send({
+      from: fromAddress(),
+      to: copy.to,
+      subject: copy.subject,
+      text: copy.text,
+      html: copy.html,
+      replyTo: mail.replyTo,
+      messageId,
+      inReplyTo: mail.inReplyTo,
+      references: mail.references,
+      headers: mail.headers,
+      idempotencyKey: mail.idempotencyKey ?? `${mail.kind}|${mail.to}|${mail.subject}|${mail.text}`,
+    });
+    if (r.ok) return { provider_message_id: r.providerId || messageId, status: "SENT", delivered_to: copy.to, attempts: attempt };
+    lastError = r.error ?? "send failed";
+    if (r.retryable === false) break;
+    if (attempt < MAX_ATTEMPTS) await mailRuntime.sleep(500 * 3 ** (attempt - 1)); // 0.5s, 1.5s
   }
-  console.error(`[mail] ${mail.kind} to=${mail.to} failed: ${lastError}`);
+  console.error(JSON.stringify({ at: new Date().toISOString(), evt: "mail.failed", kind: mail.kind, to: mail.to, error: lastError }));
   return { provider_message_id: `failed-${randomUUID()}`, status: "FAILED", error: lastError, delivered_to: copy.to };
 }

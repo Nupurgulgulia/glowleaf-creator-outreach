@@ -19,6 +19,8 @@ export interface ReplyInput {
   body: string;
   message_id?: string | null;
   headers?: Record<string, string> | null;
+  /** Raw email as received, stored for the conversation log. */
+  raw?: string | null;
 }
 
 export type ReplyOutcome =
@@ -57,7 +59,8 @@ export function inviteTagFrom(text: string | null | undefined): string | null {
 /** Reads invite id and run prefix from a reply+INV-001.ab12cd34@domain address. */
 export function replyAddressTag(to: string | string[] | null | undefined): { inviteId: string; runPrefix: string | null } | null {
   for (const addr of [to ?? []].flat()) {
-    const m = addr.match(/reply\+([A-Za-z0-9_-]+?)(?:\.([0-9a-f]{8}))?@/i);
+    // reply+INV-001.ab12cd34@domain (Resend) or glowleaf+INV-001.ab12cd34@gmail.com (Gmail plus-addressing).
+    const m = addr.match(/[A-Za-z0-9._-]+\+((?:INV|[A-Za-z])[A-Za-z0-9_-]*?)(?:\.([0-9a-f]{8}))?@/i);
     if (m) return { inviteId: m[1], runPrefix: m[2]?.toLowerCase() ?? null };
   }
   return null;
@@ -137,7 +140,7 @@ export async function handleReply(db: Db, input: ReplyInput, model?: ModelCall |
       text: cleaned.text,
       meta: { classifier: classified.source, notes: classified.notes, auto_reason: cleaned.autoReason, amounts: classified.amounts.candidates },
     },
-    { from: input.from ?? null, subject: input.subject ?? null, body: input.body, message_id: input.message_id ?? null },
+    { from: input.from ?? null, subject: input.subject ?? null, body: input.body, message_id: input.message_id ?? null, raw: input.raw ?? null },
   );
   if (result.duplicate) return { status: "DUPLICATE", run_id: match.run_id, invite_id: match.invite_id };
 

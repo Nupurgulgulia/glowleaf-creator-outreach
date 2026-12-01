@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { json, jsonError } from "@/lib/api/http";
 import { getDb } from "@/lib/db/client";
 import { tickDue } from "@/lib/runs/tick";
+import { pollInbox } from "@/lib/inbound/poll";
+import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -29,8 +31,10 @@ async function handle(req: Request) {
   try {
     const db = await getDb();
     const started = Date.now();
+    // 1. Read new replies from the mailbox (Gmail). 2. Fire due timers and close finished runs.
+    const inbox = config.mailProvider === "gmail" && !config.dryRun ? await pollInbox(db) : null;
     const r = await tickDue(db);
-    return json(200, { processed: r.runs, ms: Date.now() - started, results: r.results });
+    return json(200, { processed: r.runs, inbox, ms: Date.now() - started, results: r.results });
   } catch (e) {
     console.error("[tick]", e);
     return jsonError(503, "DATABASE_UNAVAILABLE", "The tick could not reach the database; the next tick will retry.");

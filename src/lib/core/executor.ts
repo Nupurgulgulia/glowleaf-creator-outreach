@@ -30,6 +30,10 @@ export interface InboundReply {
   subject: string | null;
   body: string;
   message_id?: string | null;
+  /** Raw email text as received (headers + body), kept for the conversation log. */
+  raw?: string | null;
+  /** REPLY for creator replies, BOUNCE for delivery-failure notices. */
+  kind?: "REPLY" | "BOUNCE";
 }
 
 export interface EventResult {
@@ -82,10 +86,20 @@ export async function processEvent(
   return db.tx(async (q) => {
     if (inbound) {
       const ins = await q.query<{ id: number }>(
-        `INSERT INTO messages (run_id, invite_id, direction, kind, from_addr, to_addr, subject, body_text, provider_message_id, status)
-         VALUES ($1, $2, 'IN', 'REPLY', $3, NULL, $4, $5, $6, 'RECEIVED')
-         ON CONFLICT (provider_message_id) DO NOTHING RETURNING id`,
-        [runId, inviteId, inbound.from, inbound.subject, inbound.body, inbound.message_id || `in-${randomUUID()}`],
+        `INSERT INTO messages (run_id, invite_id, direction, kind, from_addr, to_addr, subject, body_text, body_raw, provider_message_id, rfc_message_id, status)
+         VALUES ($1, $2, 'IN', $3, $4, NULL, $5, $6, $7, $8, $9, 'RECEIVED')
+         ON CONFLICT DO NOTHING RETURNING id`,
+        [
+          runId,
+          inviteId,
+          inbound.kind ?? "REPLY",
+          inbound.from,
+          inbound.subject,
+          inbound.body,
+          inbound.raw ?? null,
+          inbound.message_id || `in-${randomUUID()}`,
+          inbound.message_id && /^<.+>$/.test(inbound.message_id) ? inbound.message_id : null,
+        ],
       );
       if (ins.rows.length === 0) {
         return { duplicate: true, ignored: true, rule: null, reason: "duplicate message id", stage: null, outcome: null, agreed_fee: null, sent: [] };
