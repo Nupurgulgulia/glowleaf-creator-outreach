@@ -154,4 +154,9 @@ DO $$ BEGIN
   ALTER TABLE invitations ADD CONSTRAINT info_answer_cap CHECK (info_answer_count BETWEEN 0 AND 2);
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- Step 9: emails and log entries are timestamped with the real clock (not the transaction start), so the conversation
+-- log reads in the order things happened inside one transaction (reply received, understood, decided, email written, sent).
+ALTER TABLE messages ALTER COLUMN created_at SET DEFAULT clock_timestamp();
+ALTER TABLE events ALTER COLUMN at SET DEFAULT clock_timestamp();
 `;

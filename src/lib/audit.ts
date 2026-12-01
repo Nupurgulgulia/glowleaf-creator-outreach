@@ -33,17 +33,19 @@ export async function logEvent(
     // The run row's counter hands out 1, 2, 3... per run; its row lock serialises concurrent writers in one run.
     seq = (await q.query<{ seq: number }>(`UPDATE runs SET event_seq = event_seq + 1 WHERE id = $1 RETURNING event_seq AS seq`, [runId])).rows[0]?.seq ?? null;
   }
-  const at = new Date();
-  await q.query(`INSERT INTO events (run_id, seq, invite_id, at, type, rule, payload) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
-    runId,
-    seq,
-    inviteId,
-    at,
-    type,
-    rule,
-    JSON.stringify(clean),
-  ]);
+  // `at` comes from the database clock (clock_timestamp()), the same clock that stamps emails, so the two sort together.
+  const row = (
+    await q.query<{ at: Date | string }>(`INSERT INTO events (run_id, seq, invite_id, at, type, rule, payload) VALUES ($1, $2, $3, clock_timestamp(), $4, $5, $6) RETURNING at`, [
+      runId,
+      seq,
+      inviteId,
+      type,
+      rule,
+      JSON.stringify(clean),
+    ])
+  ).rows[0];
   if (!quiet()) {
-    console.log(JSON.stringify({ log: "glowleaf.event", at: at.toISOString(), run_id: runId, seq, invite_id: inviteId, type, rule, payload: clean }));
+    const at = row?.at instanceof Date ? row.at.toISOString() : String(row?.at ?? new Date().toISOString());
+    console.log(JSON.stringify({ log: "glowleaf.event", at, run_id: runId, seq, invite_id: inviteId, type, rule, payload: clean }));
   }
 }

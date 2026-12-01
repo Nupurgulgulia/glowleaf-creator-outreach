@@ -67,6 +67,33 @@ describe("conversation log", () => {
     expect(log.invitations.find((i) => i.invite_id === "INV-001")).toMatchObject({ creator: "Riya" });
   });
 
+  it("reads in the order things happened: reply, understood, decided, written, sent, closed", async () => {
+    const id = await upload();
+    await reply(id, "INV-001", "riya@example.com", "Yes, happy to do it");
+    const log = (await (await inviteLog(id, "INV-001")).json()) as RunLog;
+    const from = log.entries.findIndex((e) => e.direction === "received");
+    const steps = log.entries.slice(from).map((e) => (e.email ? `${e.direction}:${e.kind}` : e.type));
+    expect(steps).toEqual(["received:reply", "REPLY_CLASSIFIED", "DECISION", "EMAIL_COMPOSED", "sent:confirm", "CLOSED_CONFIRMED"]);
+    expect(log.entries[from].summary).toBe(`Reply from riya@example.com: “Yes, happy to do it”`);
+    // The invitation itself: written, sent, then logged as sent.
+    expect(log.entries.slice(0, 3).map((e) => (e.email ? `${e.direction}:${e.kind}` : e.type))).toEqual(["EMAIL_COMPOSED", "sent:invite", "INVITE_SENT"]);
+  });
+
+  it("puts a sent email after the step that wrote it even when it was stamped with the transaction start (older runs)", async () => {
+    const id = await upload();
+    await reply(id, "INV-001", "riya@example.com", "Yes, happy to do it");
+    const db = await getDb();
+    // Simulate a pre-step-9 row: the confirm email stamped at the moment the reply arrived.
+    await db.query(
+      `UPDATE messages SET created_at = (SELECT created_at FROM messages WHERE run_id = $1 AND direction = 'IN') WHERE run_id = $1 AND kind = 'CONFIRM'`,
+      [id],
+    );
+    const log = (await (await inviteLog(id, "INV-001")).json()) as RunLog;
+    const from = log.entries.findIndex((e) => e.direction === "received");
+    const steps = log.entries.slice(from).map((e) => (e.email ? `${e.direction}:${e.kind}` : e.type));
+    expect(steps).toEqual(["received:reply", "REPLY_CLASSIFIED", "DECISION", "EMAIL_COMPOSED", "sent:confirm", "CLOSED_CONFIRMED"]);
+  });
+
   it("one invitation's log only has that conversation; unknown ids are 404", async () => {
     const id = await upload();
     await reply(id, "INV-002", "kabir@example.com", "Yes, happy to do it");

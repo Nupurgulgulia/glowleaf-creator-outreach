@@ -98,6 +98,11 @@ function eventKind(type: string): string {
 
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+/** The first line of a reply, shortened, for when it has no subject. */
+const snippet = (body: string) => {
+  const line = body.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+  return line.length > 90 ? `“${line.slice(0, 87)}…”` : `“${line}”`;
+};
 
 /** One readable line for an event. */
 export function eventSummary(type: string, p: P, rule: string | null): string {
@@ -234,7 +239,7 @@ export async function getRunLog(db: Db, runId: string, inviteId: string | null =
       rule: null,
       outcome: inv?.outcome ?? null,
       summary: inbound
-        ? `Reply from ${str(m.from_addr)}: ${str(m.subject)}`
+        ? `Reply from ${str(m.from_addr)}: ${str(m.subject).trim() || snippet(str(m.body_text))}`
         : `${failed ? "Failed to send" : str(m.status) === "SENT" ? "Sent" : `${words(str(m.status))}:`} ${kind} email to ${str(m.to_addr)}: ${str(m.subject)}`,
       email: {
         from: (m.from_addr as string) ?? null,
@@ -248,8 +253,10 @@ export async function getRunLog(db: Db, runId: string, inviteId: string | null =
       details: null,
     });
   });
-  // Same millisecond: the order each table wrote them in (events by their run sequence).
-  rows.sort((a, b) => a.t - b.t || a.order - b.order);
+  anchorSentEmails(rows, messages);
+  // Ties: a received email comes before what the app made of it, a sent email after the step that wrote it.
+  const phase = (r: Draft) => (r.direction === "received" ? 0 : r.direction === "system" ? 1 : 2);
+  rows.sort((a, b) => a.t - b.t || phase(a) - phase(b) || a.order - b.order);
 
   return {
     run_id: str(run.id),
@@ -262,6 +269,38 @@ export async function getRunLog(db: Db, runId: string, inviteId: string | null =
     invitations: inviteId ? invitations.filter((i) => i.invite_id === inviteId) : invitations,
     entries: rows.map(({ t: _t, order: _o, ...e }, i) => ({ n: i + 1, ...e })),
   };
+}
+
+type SortRow = { t: number; direction: LogDirection; invite_id: string | null; type: string; ref: string; details: Record<string, unknown> | null };
+const ANCHOR_WINDOW_MS = 120_000;
+const AFTER_SEND = /^(STATE_|CLOSED_|MANAGER_)|^(INVITE_SENT|ESCALATED|SUMMARY_SENT|SEND_FAILED)$/;
+
+/**
+ * Runs written before step 9 stamped emails with their transaction's start time, so a sent email could sort before
+ * the reply analysis and decision that produced it. Each sent email is placed just after the EMAIL_COMPOSED entry that
+ * wrote it (same invitation and kind, no newer reply in between), or else just before the state change that followed
+ * it. Emails stamped with the real clock already sort correctly and are left where they are.
+ */
+function anchorSentEmails(rows: SortRow[], messages: P[]): void {
+  const kindOf = new Map(messages.map((m) => [`message:${m.id}`, str(m.kind)]));
+  const byInvite = new Map<string, SortRow[]>();
+  for (const r of rows) if (r.invite_id) byInvite.set(r.invite_id, [...(byInvite.get(r.invite_id) ?? []), r]);
+  for (const list of byInvite.values()) {
+    list.sort((a, b) => a.t - b.t);
+    const received = list.filter((r) => r.direction === "received").map((r) => r.t);
+    const replyBetween = (from: number, to: number) => received.some((t) => t > from && t <= to);
+    for (const m of list.filter((r) => r.direction === "sent")) {
+      const kind = kindOf.get(m.ref);
+      const later = list.filter((r) => r.direction === "system" && r.t >= m.t && r.t - m.t <= ANCHOR_WINDOW_MS && !replyBetween(m.t, r.t));
+      const composed = later.find((r) => r.type === "EMAIL_COMPOSED" && str(r.details?.action) === kind);
+      if (composed) {
+        m.t = composed.t + 0.5;
+        continue;
+      }
+      const next = later.find((r) => AFTER_SEND.test(r.type));
+      if (next && next.t > m.t) m.t = next.t - 0.5;
+    }
+  }
 }
 
 export interface LogFilter {
