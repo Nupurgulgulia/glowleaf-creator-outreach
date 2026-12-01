@@ -13,39 +13,43 @@ const STEPS = [
 export default function Home() {
   return (
     <>
-      <section className="hero">
-        <div>
-          <span className="eyebrow">Creator outreach · 9 days → 2 hours</span>
-          <h1>
-            Every creator, invited and closed <span className="gold">before lunch.</span>
-          </h1>
-          <p className="lead">
-            Plain code decides every fee and every email; the language model only reads replies. Each invitation ends
-            CONFIRMED, DECLINED, NO_RESPONSE or ESCALATED.
-          </p>
-          <a href="/runs" className="btn btn-ghost">
-            Open the dashboard →
+      <section className="welcome">
+        <span className="eyebrow">Glowleaf creator outreach</span>
+        <h1>
+          Welcome back.
+          <br />
+          <span className="soft">Let&apos;s close every creator.</span>
+        </h1>
+        <p className="lead">Drop in the campaign workbook. Every creator is invited, negotiated within your limits and closed in under two hours.</p>
+        <div className="quick">
+          <a href="/runs" className="chip">
+            Open dashboard
+          </a>
+          <a href="#recent" className="chip">
+            Recent runs
+          </a>
+          <a href="/api/health" className="chip">
+            Service status
           </a>
         </div>
-        <ol className="steps">
-          {STEPS.map(([title, text], i) => (
-            <li key={title}>
-              <span className="step">{i + 1}</span>
-              <div>
-                <strong>{title}</strong>
-                <span className="muted small">{text}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
       </section>
-      <div className="home-grid">
+      <div className="command">
         <UploadCard />
+      </div>
+      <ol className="steps">
+        {STEPS.map(([title, text], i) => (
+          <li key={title}>
+            <span className="step">{i + 1}</span>
+            <div>
+              <strong>{title}</strong>
+              <span className="muted small">{text}</span>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="home-grid" id="recent">
         <RecentRuns />
       </div>
-      <p className="muted small" style={{ marginTop: 8 }}>
-        Service status: <a href="/api/health">/api/health</a>
-      </p>
     </>
   );
 }

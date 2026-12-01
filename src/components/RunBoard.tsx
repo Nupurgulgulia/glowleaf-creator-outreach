@@ -426,7 +426,7 @@ function BoardHeader({ run }: { run: RunView }) {
             Run {run.run_id.slice(0, 8)} · started {new Date(run.created_at).toLocaleString("en-IN")}
           </div>
         </div>
-        <span className={`pill pill-lg pill-${run.status.toLowerCase()}`}>{run.status}</span>
+        <span className={`pill pill-lg pill-${run.status.toLowerCase()}`}>{run.status.replace(/_/g, " ")}</span>
       </div>
       {run.status !== "REJECTED" && (
         <>
@@ -551,7 +551,7 @@ function MessageList({ messages }: { messages: Message[] }) {
                   )}
                 </td>
                 <td>
-                  <span className={`pill pill-${m.status.toLowerCase()}`}>{m.status}</span>
+                  <span className={`pill pill-${m.status.toLowerCase()}`}>{m.status.replace(/_/g, " ")}</span>
                   {m.error && <div className="tiny muted">{m.error}</div>}
                 </td>
               </tr>

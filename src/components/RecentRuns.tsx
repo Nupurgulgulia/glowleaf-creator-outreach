@@ -52,7 +52,7 @@ export function RecentRuns() {
                 </td>
                 <td>{r.source_filename ?? "-"}</td>
                 <td>
-                  <span className={`pill pill-${r.status.toLowerCase()}`}>{r.status}</span>
+                  <span className={`pill pill-${r.status.toLowerCase()}`}>{r.status.replace(/_/g, " ")}</span>
                 </td>
                 <td>{r.status === "REJECTED" ? "-" : `${r.invitations - r.open} of ${r.invitations} closed`}</td>
               </tr>

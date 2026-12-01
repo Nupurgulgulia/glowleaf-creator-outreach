@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Rubric } from "./Rubric";
+import { IconArrow, IconCheck, IconClock, IconFile, IconFlag, IconMail, IconPipeline, IconRupee } from "./Icons";
 import {
   ChartCard,
   Columns,
@@ -305,26 +306,37 @@ export function Dashboard() {
     return c ? (list.filter((i) => i.outcome === "CONFIRMED").length / c) * 100 : 0;
   };
 
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayCount = v.invs.filter((i) => new Date(i.run_created_at).getTime() >= todayStart.getTime()).length;
+  const recentCards = [...v.goodRuns].reverse().slice(0, 4);
+  const runningCount = v.runs.filter((r) => r.status === "RUNNING").length;
+  const pipelineCols = [
+    { key: "OPEN", label: "Open", value: v.outcomes.OPEN },
+    { key: "CONFIRMED", label: "Confirmed", value: v.outcomes.CONFIRMED },
+    { key: "ESCALATED", label: "Escalated", value: v.outcomes.ESCALATED },
+    { key: "NO_RESPONSE", label: "No reply", value: v.outcomes.NO_RESPONSE },
+    { key: "DECLINED", label: "Declined", value: v.outcomes.DECLINED },
+  ];
+  const pipeMax = Math.max(...pipelineCols.map((c) => c.value), 0);
+
   const shownRuns = [...v.runs].reverse().filter((r) => statusFilter === "ALL" || r.status === statusFilter);
 
   return (
     <div className={loading && data ? "" : undefined}>
       <div className="dash-head">
         <div>
-          <span className="eyebrow">Dashboard · live</span>
+          <span className="eyebrow">
+            {fmtInt(v.runs.length)} upload{v.runs.length === 1 ? "" : "s"} · updated {shortTime(data.generated_at)}
+          </span>
           <h1>
-            Creator outreach <span className="gold">at a glance</span>
+            {greeting()}
+            <span className="soft">Let&apos;s close every creator.</span>
           </h1>
-          <div className="muted small">
-            {fmtInt(v.runs.length)} upload{v.runs.length === 1 ? "" : "s"} · {fmtInt(v.invs.length)} invitations · updated {shortTime(data.generated_at)}
-          </div>
         </div>
-        <Link href="/" className="btn">
-          Upload a workbook
-        </Link>
       </div>
 
-      <div className="filters" role="group" aria-label="Filters">
+      <div className="filters" role="group" aria-label="Filters" style={{ marginTop: 16 }}>
         <div className="seg" role="group" aria-label="Date range">
           {RANGES.map((r) => (
             <button key={r.key} aria-pressed={range === r.key} onClick={() => setRange(r.key)}>
@@ -343,32 +355,222 @@ export function Dashboard() {
         {error && <span className="small c-bad">Refresh failed: {error}</span>}
       </div>
 
-      <div className={loading ? "" : undefined}>
-        <div className="dash-top">
-          <div className="hero-metric" role="group" aria-label="Confirmation rate">
-            <div className="hm-top">
-              <span className="hm-chip">{campaign === "ALL" ? "All campaigns" : campaign}</span>
-              <span className="hm-chip">{RANGES.find((r) => r.key === range)?.label}</span>
+      <div>
+        <div className="overview">
+          <div>
+            <div className="big-number">
+              <span className="value">{fmtInt(v.invs.length)}</span>
+              <span className="label">
+                Invitations sent
+                <strong>
+                  +{fmtInt(todayCount)} today
+                </strong>
+              </span>
             </div>
-            <div>
-              <div className="hm-value">{v.closed ? Math.round((v.outcomes.CONFIRMED / v.closed) * 100) : 0}%</div>
-              <div className="hm-cap">Confirmation rate</div>
+
+            <div className="section-title">
+              <h2>Outcomes</h2>
+              <span className="small muted">{fmtInt(v.closed)} of {fmtInt(v.invs.length)} closed</span>
             </div>
-            <div className="hm-foot">
-              <span>{fmtInt(v.outcomes.CONFIRMED)} of {fmtInt(v.closed)} closed</span>
-              <span>{fmtInrCompact(v.agreed)} agreed</span>
-              <span>{fmtInt(v.outcomes.OPEN)} open</span>
+            <div className="readiness">
+              {outcomeParts.map((p) => {
+                const maxPart = Math.max(...outcomeParts.map((o) => o.value), 1);
+                const share = p.value / maxPart;
+                return (
+                  <div key={p.key} title={`${p.label}: ${p.value} (${pct(p.value, v.invs.length)})`}>
+                    <div className="ready-pill">
+                      <div className="ready-fill" style={{ width: `${Math.max(share * 100, 0)}%`, background: `var(--g-${p.key.toLowerCase()})` }}>
+                        <span className="ready-knob" />
+                      </div>
+                    </div>
+                    <div className="ready-meta">
+                      <span>{p.label}</span>
+                      <strong>{fmtInt(p.value)}</strong>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+
+            <div className="section-title">
+              <h2>
+                Recent runs <span className="rule">{fmtInt(v.goodRuns.length)}</span>
+              </h2>
+              <a href="#all-runs" className="small muted">
+                View all
+              </a>
+            </div>
+            {recentCards.length ? (
+              <div className="run-cards">
+                {recentCards.map((r, k) => {
+                  const list = runInvs(r);
+                  const closedN = list.filter((i) => i.outcome).length;
+                  const confirmedN = list.filter((i) => i.outcome === "CONFIRMED").length;
+                  const ticksOn = list.length ? Math.round((closedN / list.length) * 24) : 0;
+                  return (
+                    <Link key={r.id} href={`/runs/${r.id}`} className={`run-card g${k % 5}`}>
+                      <div className="run-card-top">
+                        <div className="run-card-id">
+                          <span className="run-card-icon">
+                            <IconFile size={16} />
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="run-card-name">{r.source_filename ?? "Workbook"}</div>
+                            <div className="run-card-sub">{longDate(r.created_at)}</div>
+                          </div>
+                        </div>
+                        <span className="run-card-arrow">
+                          <IconArrow size={14} />
+                        </span>
+                      </div>
+                      <div>
+                        <div className="cap">Closed</div>
+                        <div className="big">
+                          {closedN}
+                          <small>/{list.length}</small>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="pct">{pct(confirmedN, list.length)} confirmed</div>
+                        <div className="ticks" aria-hidden>
+                          {Array.from({ length: 24 }, (_, t) => (
+                            <span key={t} className={t < ticksOn ? "" : "off"} />
+                          ))}
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyMsg>No runs in this range yet.</EmptyMsg>
+            )}
           </div>
-        <div className="kpis">
-          <Kpi label="Invitations sent" value={fmtInt(v.invs.length)} sub={`${fmtInt(v.goodRuns.length)} runs · ${fmtInt(v.outcomes.OPEN)} still open`} spark={sparkRuns.map((r) => runInvs(r).length)} />
-          <Kpi label="Agreed fees" value={fmtInrCompact(v.agreed)} sub={v.confirmed.length ? `avg ${fmtInr(v.agreed / v.confirmed.length)} per creator` : "no confirmations yet"} spark={sparkRuns.map((r) => runInvs(r).filter((i) => i.outcome === "CONFIRMED").reduce((a, i) => a + (i.agreed_fee ?? 0), 0))} />
-          <Kpi label="Budget kept under max" value={fmtInrCompact(v.headroom)} sub={`${fmtInt(v.atStandard)} of ${fmtInt(v.confirmed.length)} at or below standard`} />
-          <Kpi label="Reply rate" value={pct(v.replied, v.invs.length)} sub={`${fmtInt(v.replied)} creators replied`} spark={sparkRuns.map((r) => { const l = runInvs(r); return l.length ? (l.filter((i) => i.replied).length / l.length) * 100 : 0; })} />
-          <Kpi label="Median time to close" value={minutes(medianClose)} sub="from upload to final outcome" />
-          <Kpi label="Waiting for you" value={fmtInt(pending.length)} sub={pending.length ? "escalations need a decision" : "no decisions pending"} />
+
+          <div className="side-stack">
+            <div className="mini-kpis">
+              <div className="mini">
+                <div className="mini-top">
+                  <span className="mini-icon">
+                    <IconCheck size={16} />
+                  </span>
+                </div>
+                <div>
+                  <div className="mini-l">Confirmation rate</div>
+                  <div className="mini-v">{pct(v.outcomes.CONFIRMED, v.closed)}</div>
+                  <div className="mini-s">
+                    {fmtInt(v.outcomes.CONFIRMED)}/{fmtInt(v.closed)} closed
+                  </div>
+                </div>
+              </div>
+              <div className="mini">
+                <div className="mini-top">
+                  <span className="mini-icon">
+                    <IconRupee size={16} />
+                  </span>
+                </div>
+                <div>
+                  <div className="mini-l">Agreed fees</div>
+                  <div className="mini-v">{fmtInrCompact(v.agreed)}</div>
+                  <div className="mini-s">{fmtInrCompact(v.headroom)} under max</div>
+                </div>
+              </div>
+              <a className="mini" href={pending.length ? `/runs/${pending[0].run_id}?invite=${encodeURIComponent(pending[0].invite_id)}` : "#all-runs"}>
+                <div className="mini-top">
+                  <span className="mini-icon">
+                    <IconFlag size={16} />
+                  </span>
+                  <span className="mini-go">
+                    <IconArrow size={13} />
+                  </span>
+                </div>
+                <div>
+                  <div className="mini-l">Waiting for you</div>
+                  <div className="mini-v">{fmtInt(pending.length)}</div>
+                  <div className="mini-s">{pending.length ? "escalations to decide" : "nothing pending"}</div>
+                </div>
+              </a>
+            </div>
+
+            <section className="card" aria-label="Outcome pipeline">
+              <div className="card-head">
+                <div className="card-head-l">
+                  <span className="head-icon">
+                    <IconPipeline />
+                  </span>
+                  <div>
+                    <h2>Outcome pipeline</h2>
+                    <div className="sub">Where every invitation stands</div>
+                  </div>
+                </div>
+              </div>
+              <div className="pipeline">
+                {pipelineCols.map((c) => (
+                  <div key={c.key} className="pipe-col" title={`${c.label}: ${c.value}`}>
+                    <div className="pipe-track">
+                      <div className="pipe-fill" style={{ height: `${pipeMax ? Math.max((c.value / pipeMax) * 100, c.value ? 8 : 0) : 0}%`, background: `var(--gv-${c.key.toLowerCase()})` }} />
+                      <span className="pipe-n">{fmtInt(c.value)}</span>
+                    </div>
+                    <span className="pipe-l">{c.label}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <Link className="list-row" href={pending.length ? `/runs/${pending[0].run_id}?invite=${encodeURIComponent(pending[0].invite_id)}` : "/runs"}>
+              <span className="li-icon">
+                <IconFlag size={17} />
+              </span>
+              <span className="li-main">
+                <span className="li-title">Escalations</span>
+                <span className="li-sub" style={{ display: "block" }}>
+                  {pending.length === 0 ? "Nothing needs your decision" : pending.length === 1 ? `${pending[0].creator_name} needs a decision` : `${pending[0].creator_name} and ${pending.length - 1} more need a decision`}
+                </span>
+              </span>
+              <span className={`tag ${pending.length ? "tag-warn" : "tag-ok"}`}>
+                {pending.length ? "Needs decision" : "Clear"} <b>{pending.length}</b>
+              </span>
+              <span className="icon-btn">
+                <IconArrow size={14} />
+              </span>
+            </Link>
+            <a className="list-row" href="#all-runs">
+              <span className="li-icon">
+                <IconClock size={17} />
+              </span>
+              <span className="li-main">
+                <span className="li-title">Runs in progress</span>
+                <span className="li-sub" style={{ display: "block" }}>
+                  Median time to close {minutes(medianClose)} · limit 2 hours
+                </span>
+              </span>
+              <span className={`tag ${runningCount ? "tag-info" : "tag-muted"}`}>
+                {runningCount ? "Running" : "Idle"} <b>{runningCount}</b>
+              </span>
+              <span className="icon-btn">
+                <IconArrow size={14} />
+              </span>
+            </a>
+            <a className="list-row" href="#insights">
+              <span className="li-icon">
+                <IconMail size={17} />
+              </span>
+              <span className="li-main">
+                <span className="li-title">Emails sent</span>
+                <span className="li-sub" style={{ display: "block" }}>
+                  {pct(v.replied, v.invs.length)} of creators replied
+                </span>
+              </span>
+              <span className={`tag ${failedEmails ? "tag-warn" : "tag-ok"}`}>
+                {failedEmails ? `${failedEmails} failed` : "All delivered"} <b>{fmtInt(totalEmails)}</b>
+              </span>
+              <span className="icon-btn">
+                <IconArrow size={14} />
+              </span>
+            </a>
+          </div>
         </div>
-        </div>
+
 
         {pending.length > 0 && (
           <section className="panel">
@@ -395,6 +597,16 @@ export function Dashboard() {
           </section>
         )}
 
+        <div className="insights-title" id="insights">
+          <h2>Insights</h2>
+          <span className="small muted">Hover any chart for details · switch any chart to a table</span>
+        </div>
+        <div className="kpis" style={{ marginBottom: 16 }}>
+          <Kpi label="Reply rate" value={pct(v.replied, v.invs.length)} sub={`${fmtInt(v.replied)} creators replied`} spark={sparkRuns.map((r) => { const l = runInvs(r); return l.length ? (l.filter((i) => i.replied).length / l.length) * 100 : 0; })} />
+          <Kpi label="Agreed fees per run" value={fmtInrCompact(v.agreed)} sub={v.confirmed.length ? `avg ${fmtInr(v.agreed / v.confirmed.length)} per creator` : "no confirmations yet"} spark={sparkRuns.map((r) => runInvs(r).filter((i) => i.outcome === "CONFIRMED").reduce((a, i) => a + (i.agreed_fee ?? 0), 0))} />
+          <Kpi label="Confirmation rate per run" value={pct(v.outcomes.CONFIRMED, v.closed)} sub={`${fmtInt(v.atStandard)} of ${fmtInt(v.confirmed.length)} at or below standard`} spark={sparkRuns.map((r) => rateOf(runInvs(r)))} color="var(--o-confirmed)" />
+        </div>
+
         <div className="chart-grid">
           <ChartCard
             span={12}
@@ -405,8 +617,8 @@ export function Dashboard() {
             {v.invs.length ? (
               <>
                 <SegmentedBar parts={outcomeParts} tall />
-                <div className="tiny muted" style={{ margin: "14px 0 4px", fontFamily: "var(--font-mono)", letterSpacing: ".1em", textTransform: "uppercase" }}>
-                  Every invitation · one dot each · click to open
+                <div className="tiny muted" style={{ margin: "16px 0 6px" }}>
+                  Every invitation, one dot each. Click a dot to open it.
                 </div>
                 <div className="dotgrid" role="list">
                   {v.invs.map((i) => {
@@ -518,7 +730,7 @@ export function Dashboard() {
 
         <section className="panel">
           <div className="row-between">
-            <h2 style={{ margin: 0 }}>All runs</h2>
+            <h2 style={{ margin: 0 }} id="all-runs">All runs</h2>
             <div className="seg" role="group" aria-label="Run status">
               {["ALL", "RUNNING", "COMPLETE", "REJECTED"].map((f) => (
                 <button key={f} aria-pressed={statusFilter === f} onClick={() => setStatusFilter(f)}>
@@ -564,7 +776,7 @@ export function Dashboard() {
                         </td>
                         <td>{r.source_filename ?? "workbook"}</td>
                         <td>
-                          <span className={`pill pill-${r.status.toLowerCase()}`}>{r.status}</span>
+                          <span className={`pill pill-${r.status.toLowerCase()}`}>{r.status.replace(/_/g, " ")}</span>
                         </td>
                         <td>
                           {rejected ? (
@@ -596,6 +808,11 @@ export function Dashboard() {
       </div>
     </div>
   );
+}
+
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.";
 }
 
 function Kpi({ label, value, sub, spark, color }: { label: string; value: string; sub?: string; spark?: number[]; color?: string }) {
