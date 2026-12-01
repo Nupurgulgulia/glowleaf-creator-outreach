@@ -88,11 +88,11 @@ describe("Gemini calls", () => {
     process.env.GEMINI_API_KEY = "AQ.Ab8RN6" + "x".repeat(44);
     reply = () => ok({ a: 4 });
     await geminiJson({ system: "s", user: "u", schema: { type: "OBJECT", properties: {} } });
-    expect(calls[0].url).toMatch(/^https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent$/);
+    expect(calls[0].url).toBe("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent");
     calls = [];
     process.env.GEMINI_API_KEY = "AIza" + "y".repeat(35);
     await geminiJson({ system: "s", user: "u", schema: { type: "OBJECT", properties: {} } });
-    expect(calls[0].url).toMatch(/^https://generativelanguage.googleapis.com//);
+    expect(calls[0].url.startsWith("https://generativelanguage.googleapis.com/")).toBe(true);
   });
 
   it("classifies a reply, and the code's cross-checks still apply to Gemini's answer", async () => {
