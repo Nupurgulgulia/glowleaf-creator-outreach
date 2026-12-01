@@ -580,3 +580,9 @@ button.status-chip:hover { border-color: var(--border-strong); }
 .mail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .setup-steps { padding-left: 20px; line-height: 1.7; }
 .setup-steps code, .copy { font-family: var(--font-mono); font-size: 12px; background: var(--surface-3); padding: 2px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+
+/* ---------- Legal pages ---------- */
+.legal { max-width: 760px; line-height: 1.65; }
+.legal h2 { font-size: 16px; margin: 22px 0 6px; }
+.legal p, .legal li { font-size: 14px; color: var(--text-2); }
+.legal ul { padding-left: 20px; }
