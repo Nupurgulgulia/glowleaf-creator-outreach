@@ -274,7 +274,7 @@ export function RunBoard({ runId }: { runId: string }) {
           <aside className="detail">
             {sel ? (
               <>
-                <InvitationDetail inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)}>
+                <InvitationDetail runId={run.run_id} inv={sel} events={run.events.filter((e) => e.invite_id === sel.invite_id)} messages={messages.filter((m) => m.invite_id === sel.invite_id)}>
                   <DecisionPanel runId={run.run_id} inv={sel} onDone={load} />
                 </InvitationDetail>
                 <ReplySimulator runId={run.run_id} inviteId={sel.invite_id} from={sel.creator_email} closed={sel.outcome !== null} onSent={load} />
@@ -288,7 +288,14 @@ export function RunBoard({ runId }: { runId: string }) {
 
       {tab === "why" && <WhyPanel invitations={run.invitations} why={why} />}
       {tab === "outbox" && <MessageList messages={messages} />}
-      {tab === "audit" && <AuditLog events={run.events} />}
+      {tab === "audit" && (
+        <>
+          <p className="small">
+            <Link href={`/runs/${run.run_id}/log`}>Open the Conversation log</Link> to filter, search and download the full log (emails included).
+          </p>
+          <AuditLog events={run.events} />
+        </>
+      )}
     </>
   );
 }
@@ -426,7 +433,12 @@ function BoardHeader({ run }: { run: RunView }) {
             Run {run.run_id.slice(0, 8)} · started {new Date(run.created_at).toLocaleString("en-IN")}
           </div>
         </div>
-        <span className={`pill pill-lg pill-${run.status.toLowerCase()}`}>{run.status.replace(/_/g, " ")}</span>
+        <div className="head-actions">
+          <Link href={`/runs/${run.run_id}/log`} className="btn btn-ghost btn-sm">
+            Conversation log
+          </Link>
+          <span className={`pill pill-lg pill-${run.status.toLowerCase()}`}>{run.status.replace(/_/g, " ")}</span>
+        </div>
       </div>
       {run.status !== "REJECTED" && (
         <>
@@ -473,7 +485,7 @@ function BoardHeader({ run }: { run: RunView }) {
   );
 }
 
-function InvitationDetail({ inv, events, messages, children }: { inv: Invitation; events: EventRow[]; messages: Message[]; children?: React.ReactNode }) {
+function InvitationDetail({ runId, inv, events, messages, children }: { runId: string; inv: Invitation; events: EventRow[]; messages: Message[]; children?: React.ReactNode }) {
   return (
     <div>
       <h3>
@@ -485,7 +497,12 @@ function InvitationDetail({ inv, events, messages, children }: { inv: Invitation
       {inv.escalation_reason && <p className="alert alert-warn small">{inv.escalation_reason}</p>}
       {children}
 
-      <h4>Email thread</h4>
+      <h4 className="row-between">
+        <span>Email thread</span>
+        <Link href={`/runs/${runId}/invitations/${encodeURIComponent(inv.invite_id)}`} className="small">
+          Open thread with annotations →
+        </Link>
+      </h4>
       {messages.length === 0 && <p className="muted small">No emails yet.</p>}
       {messages.map((m) => (
         <div key={m.id} className={`bubble ${m.direction === "IN" ? "bubble-in" : "bubble-out"}`}>
