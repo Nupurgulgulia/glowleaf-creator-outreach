@@ -182,7 +182,7 @@ export async function processEvent(
     if (creatorMsg) {
       // Info answers can repeat (max 2), so each gets its own sequence number in the send key; everything else is once.
       const sequence = creatorMsg.kind === "INFO_ANSWER" ? row.info_answer_count ?? 0 : 0;
-      const r = await deliver(q, { runId, inviteId, to: row.email, subject: creatorMsg.subject, text: creatorMsg.text, kind: creatorMsg.kind, replyTo: replyToFor(runId, inviteId), sequence });
+      const r = await deliver(q, { runId, inviteId, to: row.email, subject: creatorMsg.subject, text: creatorMsg.text, kind: creatorMsg.kind, replyTo: await replyToFor(runId, inviteId), sequence });
       sent.push(creatorMsg.kind);
       const expectsAnswer = ["COUNTER", "CLARIFY", "REMINDER"].includes(creatorMsg.kind);
       if (r.status === "FAILED" && expectsAnswer) {

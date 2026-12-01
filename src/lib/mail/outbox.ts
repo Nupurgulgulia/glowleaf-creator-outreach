@@ -14,6 +14,7 @@ import { config } from "@/lib/config";
 import { sendMail, type OutgoingMail, type SendResult } from "./sender";
 import { renderEmailHtml } from "./html";
 import { fromAddress } from "./provider";
+import { loadGmailAddress } from "./identity";
 
 export interface DeliverInput extends OutgoingMail {
   runId: string | null;
@@ -58,6 +59,7 @@ interface Existing {
 export async function deliver(q: Queryable, m: DeliverInput): Promise<SendResult> {
   const sequence = m.sequence ?? 0;
   const messageId = rfcMessageId({ ...m, sequence });
+  if (config.mailProvider === "gmail") await loadGmailAddress(); // so the recorded From is the connected account
   const thread = await threadOf(q, m);
   const headers: Record<string, string> = { ...(m.headers ?? {}) };
   if (m.runId) headers["X-Glowleaf-Run"] = m.runId;
@@ -105,7 +107,7 @@ export async function deliver(q: Queryable, m: DeliverInput): Promise<SendResult
     `UPDATE messages SET status = $2, provider_message_id = $3, error = $4, delivered_to = $5, attempts = $6 WHERE id = $1`,
     [rowId, result.status, result.provider_message_id, result.error ?? null, result.delivered_to ?? m.to, result.attempts ?? 0],
   );
-  // Providers that assign their own Message-ID (AgentMail): keep the real one, so replies thread to this email.
+  // Providers that assign their own Message-ID: keep the real one, so replies thread to this email.
   if (result.wire_message_id && result.wire_message_id !== messageId) {
     await q.query(`UPDATE messages SET rfc_message_id = $2 WHERE id = $1`, [rowId, result.wire_message_id]).catch(() => undefined);
   }
@@ -116,10 +118,11 @@ export async function deliver(q: Queryable, m: DeliverInput): Promise<SendResult
  * Reply-To for a creator email. Gmail: plus-addressing on the sending account (glowleaf+INV-001.ab12cd34@gmail.com
  * still lands in the same inbox and names the exact invitation). Resend: reply+...@REPLY_DOMAIN.
  */
-export function replyToFor(runId: string, inviteId: string): string | undefined {
+export async function replyToFor(runId: string, inviteId: string): Promise<string | undefined> {
   const tag = `${inviteId}.${runId.slice(0, 8)}`;
-  if (config.mailProvider === "gmail" && process.env.GMAIL_USER?.includes("@")) {
-    const [local, domain] = process.env.GMAIL_USER.split("@");
+  const gmail = config.mailProvider === "gmail" ? await loadGmailAddress() : null;
+  if (gmail?.includes("@")) {
+    const [local, domain] = gmail.split("@");
     return `${local.split("+")[0]}+${tag}@${domain}`;
   }
   const domain = process.env.REPLY_DOMAIN;

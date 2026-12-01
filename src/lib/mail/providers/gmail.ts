@@ -1,5 +1,6 @@
 /**
- * Gmail provider: one dedicated Gmail account with an app password.
+ * Gmail provider: one Gmail or Google Workspace account, signed in with Google OAuth (XOAUTH2 access tokens from the
+ * "Connect Gmail" flow) or, as a fallback, an app password (GMAIL_USER + GMAIL_APP_PASSWORD).
  * Send: SMTP over TLS (smtp.gmail.com:465) with nodemailer. We set our own Message-ID, In-Reply-To and References so
  * every conversation stays one thread in the creator's inbox.
  * Receive: IMAP (imap.gmail.com:993) with imapflow. We read UNSEEN messages from the last few days and mark them
@@ -15,12 +16,23 @@ const LOOKBACK_DAYS = 3;
 /** Removes whitespace and wrapping quotes left over from a copy-paste. */
 const clean = (v: string | undefined) => (v ?? "").trim().replace(/^["']|["']$/g, "").trim();
 
-export function creds() {
+type GmailAuth = { method: "oauth"; user: string; accessToken: string } | { method: "app_password"; user: string; pass: string };
+
+/** How to sign in: the OAuth-connected account when Google OAuth is configured, else the app password. */
+export async function gmailAuth(): Promise<GmailAuth> {
+  if (process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()) {
+    const { googleAccessToken } = await import("../google-oauth");
+    const t = await googleAccessToken();
+    return { method: "oauth", user: t.email, accessToken: t.accessToken };
+  }
   const user = clean(process.env.GMAIL_USER);
   const pass = clean(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, "");
-  if (!user || !pass) throw new Error("GMAIL_USER and GMAIL_APP_PASSWORD must be set for the Gmail provider.");
-  return { user, pass };
+  if (!user || !pass) throw new Error("Gmail is not set up: add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and connect Gmail at /settings/mail.");
+  return { method: "app_password", user, pass };
 }
+
+const smtpAuth = (a: GmailAuth) => (a.method === "oauth" ? { type: "OAuth2" as const, user: a.user, accessToken: a.accessToken } : { user: a.user, pass: a.pass });
+const imapAuth = (a: GmailAuth) => (a.method === "oauth" ? { user: a.user, accessToken: a.accessToken } : { user: a.user, pass: a.pass });
 
 /**
  * A readable reason for a Gmail SMTP or IMAP failure. imapflow throws a bare "Command failed"; the server's own words
@@ -35,16 +47,18 @@ export function describeMailError(e: unknown): string {
   if (x.code && !parts.join(" ").includes(x.code)) parts.push(`(${x.code})`);
   let text = parts.join(" ").replace(/\s+/g, " ").trim();
   if (x.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|535|Username and Password not accepted|BadCredentials/i.test(text)) {
-    text += " — Gmail refused the login: check GMAIL_USER is the full address and GMAIL_APP_PASSWORD is a 16-character app password for that same account (2-Step Verification must be on).";
+    text += process.env.GOOGLE_CLIENT_ID
+      ? " — Gmail refused the OAuth sign-in: reconnect Gmail at /settings/mail (the account may have revoked access, or a Workspace admin blocks this app or IMAP/SMTP)."
+      : " — Gmail refused the login: check GMAIL_USER is the full address and GMAIL_APP_PASSWORD is a 16-character app password for that same account (2-Step Verification must be on).";
   } else if (/ALERT|Web login required|IMAP access is disabled|\[ALERT\]/i.test(text)) {
     text += " — Gmail wants a browser sign-in or has IMAP turned off for this account.";
   }
   return text.slice(0, 500);
 }
 
-function imapClient() {
-  const { user, pass } = creds();
-  return new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false, socketTimeout: 20_000 });
+async function imapClient() {
+  const auth = await gmailAuth();
+  return new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: imapAuth(auth), logger: false, socketTimeout: 20_000 });
 }
 
 /** SMTP reply codes 5xx are permanent (bad address, rejected); 4xx and network errors are worth retrying. */
@@ -58,10 +72,10 @@ const addrList = (a: AddressObject | AddressObject[] | undefined): string[] =>
   (Array.isArray(a) ? a : a ? [a] : []).flatMap((x) => x.value.map((v) => (v.address ?? "").toLowerCase())).filter(Boolean);
 
 /** Logs in to SMTP and IMAP without sending anything; reports each result. */
-export async function checkGmail(): Promise<{ user_domain: string; smtp: string; imap: string }> {
-  const { user, pass } = creds();
-  const result = { user_domain: user.includes("@") ? user.split("@")[1] : "(not a full address)", smtp: "ok", imap: "ok" };
-  const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+export async function checkGmail(): Promise<{ method: string; account: string; smtp: string; imap: string }> {
+  const auth = await gmailAuth();
+  const result = { method: auth.method, account: auth.user, smtp: "ok", imap: "ok" };
+  const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: smtpAuth(auth) });
   try {
     await transport.verify();
   } catch (e) {
@@ -69,8 +83,8 @@ export async function checkGmail(): Promise<{ user_domain: string; smtp: string;
   } finally {
     transport.close();
   }
-  const client = imapClient();
   try {
+    const client = await imapClient();
     await client.connect();
     await client.logout().catch(() => undefined);
   } catch (e) {
@@ -84,8 +98,14 @@ export function gmailProvider(): MailProvider {
     name: "gmail",
 
     async send(m: OutboundEmail): Promise<ProviderResult> {
-      const { user, pass } = creds();
-      const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+      let auth: GmailAuth;
+      try {
+        auth = await gmailAuth();
+      } catch (e) {
+        // Not connected, or Google refused to refresh the token: retrying won't help until someone reconnects.
+        return { ok: false, providerId: "", error: (e as Error).message, retryable: false };
+      }
+      const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: smtpAuth(auth) });
       try {
         const info = await transport.sendMail({
           from: m.from,
@@ -108,7 +128,7 @@ export function gmailProvider(): MailProvider {
     },
 
     async fetchNew(limit = 25): Promise<InboundEmail[]> {
-      const client = imapClient();
+      const client = await imapClient();
       await client.connect();
       const lock = await client.getMailboxLock("INBOX");
       const out: InboundEmail[] = [];
@@ -149,7 +169,7 @@ export function gmailProvider(): MailProvider {
 
     async markProcessed(uids: string[]) {
       if (!uids.length) return;
-      const client = imapClient();
+      const client = await imapClient();
       await client.connect();
       const lock = await client.getMailboxLock("INBOX");
       try {

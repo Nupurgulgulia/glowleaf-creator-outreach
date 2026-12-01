@@ -570,3 +570,13 @@ button.status-chip:hover { border-color: var(--border-strong); }
 .note-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .note-error { color: var(--bad); }
 .note-attempts { margin: 4px 0 0; padding-left: 18px; }
+
+/* ---------- Mail settings ---------- */
+.mail-state { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 16px; border-radius: 18px; background: var(--surface-2); }
+.mail-account { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.mail-form { display: grid; gap: 12px; max-width: 560px; }
+.mail-form label { display: grid; gap: 6px; }
+.mail-form .sim-input { margin-bottom: 0; }
+.mail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.setup-steps { padding-left: 20px; line-height: 1.7; }
+.setup-steps code, .copy { font-family: var(--font-mono); font-size: 12px; background: var(--surface-3); padding: 2px 6px; border-radius: 6px; overflow-wrap: anywhere; }

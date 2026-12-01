@@ -24,6 +24,7 @@ plus a link to the run board so you can watch it live.
 - `/runs` (or `/dashboard`) the dashboard: KPI tiles with sparklines, outcome mix, outcomes per run, why invitations closed (by rule), negotiation funnel, agreed fee vs the approved range, agreed fees over time, time to close, emails by type and escalation reasons. Date-range and campaign filters scope every chart; every chart has a hover tooltip and a table view; light and dark themes.
 - `/runs/{id}` one run: invitations with the rule and reason that closed each, a "Why each outcome" tab, every email, the audit log and the safety-check result.
 - `/runs/{id}/log` the **conversation log**: one timeline of every email sent and received, what the app understood from each reply, the rule it applied, how each email was written, state changes, timers, escalations and errors. Filter by invitation, creator, direction (sent, received, system), kind and outcome, search the text, and download a readable transcript (.txt), CSV or JSON. Refreshes every 5 s while the run is live.
+- `/settings/mail` **Email account**: connect the Gmail account the app sends from (Google sign-in), test the sign-in, switch or disconnect it.
 - `/runs/{id}/invitations/{inviteId}` the **thread view**: one conversation as a chat, each reply annotated with the intent and fee the app read, the evidence, the rule that fired and how the answer was written (AI draft or template, with any rejected attempts). Download buttons for that conversation.
 
 ## How it behaves
@@ -120,35 +121,40 @@ clarification), hard stop 105 minutes after upload, all inside the 2-hour deadli
 `timing: {"reminder_after_s": 20, "final_after_s": 20, "hard_stop_s": 180}` with the upload.
 
 ## Email
-Mail goes through a provider interface (`src/lib/mail/provider.ts`): **AgentMail** (REST API inbox), **Gmail** (SMTP to send, IMAP to read replies),
-**Resend**, or **log** (records only). Every email goes to the real address in the workbook; there is no hardcoded
-recipient in production.
+Mail goes through a provider interface (`src/lib/mail/provider.ts`): **Gmail** (SMTP to send, IMAP to read replies,
+both signed in with Google OAuth), **Resend**, or **log** (records only). Every email goes to the real address in the
+workbook; there is no hardcoded recipient in production.
 
-### AgentMail setup
-[AgentMail](https://agentmail.to) gives the app an inbox over a REST API (no SMTP or app passwords).
-1. In the AgentMail console, create (or pick) the inbox, for example `name@agentmail.to`, and create an API key.
-2. In Vercel (Project > Settings > Environment Variables): `AGENTMAIL_INBOX` = the inbox address, `AGENTMAIL_API_KEY` = the
-   key (marked **Sensitive**), `MAIL_MODE=live`. AgentMail is chosen automatically when both are set (or set
-   `MAIL_PROVIDER=agentmail`). Redeploy.
-3. Check the login without sending anything: `GET /api/mail/check` with header `x-eval-secret: <EVAL_SECRET>`.
+### Gmail setup with Google sign-in (OAuth)
+The app sends from, and reads replies in, one Gmail or Google Workspace account that you connect by signing in with
+Google. It stores only an encrypted refresh token (AES-256-GCM, in the `mail_accounts` table), never a password, and
+signs in to `smtp.gmail.com` and `imap.gmail.com` with short-lived XOAUTH2 access tokens.
 
-How it works: each email is sent with `POST /v0/inboxes/{inbox}/messages/send` (our `[INV-x]` subject, text and HTML,
-`In-Reply-To` / `References` headers). AgentMail assigns the real `Message-ID`; the app records it, so a creator's reply
-threads to the email it answers. Replies are read from the inbox's `unread` messages (whenever a run board or
-`GET /api/runs/{id}` is open, at most every 20 s, and on every `/api/tick`), matched like Gmail replies (thread headers, then
-subject tag plus sender), and labelled `read` + `glowleaf-processed`. Plan limits apply: AgentMail's free plan sends
-100 emails a day, adds a "Sent via AgentMail" footer, and a new, unverified account can only send to the address it
-signed up with; after verification the number of distinct new recipients ramps up over the first week.
+**Once, in Google Cloud** (https://console.cloud.google.com):
+1. Create a project (or pick one). Under **APIs & Services > OAuth consent screen**, set the app name (for example
+   "Glowleaf Outreach") and add the scope `https://mail.google.com/`.
+   - Google Workspace account: choose **Internal** (only your organisation can use it; no Google review needed).
+   - Personal Gmail account: choose **External**, add your address as a test user, then **Publish app** (status
+     "In production"). While an app is in *Testing*, Google expires the connection after 7 days. An unverified published
+     app shows a "Google hasn't verified this app" warning on the sign-in screen; click *Advanced > Continue*.
+2. Under **Credentials > Create credentials > OAuth client ID**, choose **Web application** and add the authorised
+   redirect URI `https://<your-app>/api/auth/google/callback` (the exact value is shown on `/settings/mail`).
+3. Copy the client ID and client secret.
 
-### Gmail setup
-1. Create a dedicated Gmail account for the app (for example `glowleaf.outreach@gmail.com`), not a personal one.
-2. Turn on 2-Step Verification: Google Account > Security > 2-Step Verification.
-3. Create an app password: Google Account > Security > 2-Step Verification > **App passwords**
-   (https://myaccount.google.com/apppasswords). Name it "Glowleaf" and copy the 16 characters.
-4. In Vercel (Project > Settings > Environment Variables, marked **Sensitive**): `GMAIL_USER` = the address,
-   `GMAIL_APP_PASSWORD` = the app password, `MAIL_PROVIDER=gmail`, `MAIL_MODE=live`. Remove `MAIL_TEST_RECIPIENT` and
-   `ALLOW_TEST_RECIPIENT` (they only apply to Resend). Redeploy.
-5. Open `/api/health`: it reports the provider and mode (never the password).
+**In Vercel** (Project > Settings > Environment Variables, marked **Sensitive**): `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, and `ADMIN_SECRET` (any long random string; it protects the settings page because the app has
+no login). Keep `MAIL_MODE=live`. Redeploy.
+
+**In the app:** open **Email** in the sidebar (`/settings/mail`), enter the admin secret, optionally type the address you
+want, and click **Connect Gmail with Google**. Sign in as that account and allow access. Back on the page, **Test
+sign-in** logs in to SMTP and IMAP without sending anything. **Connect a different account** switches the sender;
+**Disconnect** revokes the token at Google. If Google ever revokes the connection, sends stop with a clear "Reconnect
+Gmail" reason on the run board and on this page.
+
+A Google Workspace admin can block third-party access to Gmail, or IMAP/SMTP, for the domain; if Google's screen says
+the app is blocked, ask the admin to allow it (Admin console > Security > API controls) or use another account.
+
+An app password (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) still works as a fallback when no OAuth client is configured.
 
 How it works with Gmail:
 - **Sending:** `smtp.gmail.com:465`. Each email is first written as PENDING under a unique key (invitation, kind,
@@ -158,7 +164,7 @@ How it works with Gmail:
   and subjects keep the `[INV-001]` tag, so the whole negotiation stays in one thread for the creator.
 - **Reading replies:** the app reads unread mail from the last 3 days over IMAP whenever a run board or
   `GET /api/runs/{id}` is open (at most every 20 s) and on every `/api/tick`. A reply is matched to its invitation by
-  the thread headers, then by the plus-address in `Reply-To` (`glowleaf.outreach+INV-001.ab12cd34@gmail.com`), then by
+  the thread headers, then by the plus-address in `Reply-To` (`outreach+INV-001.ab12cd34@yourdomain.com`), then by
   the subject tag plus the sender. Matched mail is marked read. A bounce escalates the invitation with the SMTP reason;
   unmatched mail is kept in the log as `INBOUND_UNMATCHED`.
 
@@ -201,12 +207,14 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | Variable | Needed | Purpose |
 |---|---|---|
 | `DATABASE_URL` | Production | Postgres connection string (Neon via the Vercel integration). Unset: in-memory PGlite |
-| `MAIL_PROVIDER` | | `agentmail`, `gmail`, `resend` or `log`. Default: the first configured of AgentMail, Gmail, Resend |
-| `AGENTMAIL_INBOX` | For AgentMail | The AgentMail inbox address that sends and receives |
-| `AGENTMAIL_API_KEY` | For AgentMail | AgentMail API key (Sensitive) |
+| `MAIL_PROVIDER` | | `gmail`, `resend` or `log`. Default: Gmail when Google OAuth (or an app password) is configured, else Resend |
+| `GOOGLE_CLIENT_ID` | For Gmail | OAuth client ID (Web application) from Google Cloud |
+| `GOOGLE_CLIENT_SECRET` | For Gmail | OAuth client secret (Sensitive). The Gmail token is stored encrypted with a key derived from it |
+| `ADMIN_SECRET` | For Gmail | Protects `/settings/mail` (connect, test, disconnect); falls back to `EVAL_SECRET` |
+| `TOKEN_ENCRYPTION_KEY` | | Optional separate key for encrypting the stored Gmail token |
 | `MAIL_MODE` | Production | `live` to really send; `log_only` records only (refused in production unless `ALLOW_LOG_ONLY=true`). Legacy `DRY_RUN` is still honoured |
-| `GMAIL_USER` | For Gmail | The dedicated Gmail account that sends and receives |
-| `GMAIL_APP_PASSWORD` | For Gmail | 16-character app password: Google Account > Security > 2-Step Verification (on) > App passwords |
+| `GMAIL_USER` | Fallback | Gmail address for app-password sign-in (only when no OAuth client is set) |
+| `GMAIL_APP_PASSWORD` | Fallback | 16-character app password for `GMAIL_USER` |
 | `SENDER_NAME` | | Display name and sign-off, default `Team Glowleaf` |
 | `RESEND_API_KEY` | For Resend | Resend API key |
 | `MAIL_FROM` | | Resend sender; defaults to `Team Glowleaf <onboarding@resend.dev>` |

@@ -51,7 +51,7 @@ export const mailRuntime = {
 export function testRecipient(): string | null {
   const v = process.env.MAIL_TEST_RECIPIENT?.trim();
   if (!v) return null;
-  if (config.mailProvider === "gmail" || config.mailProvider === "agentmail") return null;
+  if (config.mailProvider === "gmail") return null;
   if (config.isProduction && !["1", "true", "yes"].includes((process.env.ALLOW_TEST_RECIPIENT ?? "").toLowerCase())) return null;
   return v;
 }

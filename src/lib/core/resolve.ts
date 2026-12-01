@@ -107,7 +107,7 @@ export async function resolveEscalation(
         WHERE run_id = $1 AND invite_id = $2`,
       [runId, inviteId, resolution, fee, at, note],
     );
-    const sent = await deliver(q, { runId, inviteId, to: row.email, subject: msg.subject, text: msg.text, kind: msg.kind, replyTo: replyToFor(runId, inviteId) });
+    const sent = await deliver(q, { runId, inviteId, to: row.email, subject: msg.subject, text: msg.text, kind: msg.kind, replyTo: await replyToFor(runId, inviteId) });
     if (sent.status === "FAILED") {
       // Roll back the decision so the manager can try again; the idempotency key prevents a double send.
       throw new ResolveError(502, "SEND_FAILED", `The email to the creator could not be sent (${sent.error}). Nothing was recorded; try again.`);

@@ -159,4 +159,15 @@ END $$;
 -- log reads in the order things happened inside one transaction (reply received, understood, decided, email written, sent).
 ALTER TABLE messages ALTER COLUMN created_at SET DEFAULT clock_timestamp();
 ALTER TABLE events ALTER COLUMN at SET DEFAULT clock_timestamp();
+
+-- Google OAuth: the connected Gmail account. The refresh token is stored encrypted (AES-256-GCM).
+CREATE TABLE IF NOT EXISTS mail_accounts (
+  provider           text PRIMARY KEY,
+  email              text NOT NULL,
+  refresh_token_enc  text NOT NULL,
+  scope              text,
+  connected_at       timestamptz NOT NULL DEFAULT now(),
+  last_error         text,
+  last_error_at      timestamptz
+);
 `;

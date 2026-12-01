@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconGrid, IconUpload } from "./Icons";
+import { IconGrid, IconMail, IconUpload } from "./Icons";
 
 const ITEMS = [
   { href: "/", label: "Upload", Icon: IconUpload },
   { href: "/runs", label: "Dashboard", Icon: IconGrid },
+  { href: "/settings/mail", label: "Email", Icon: IconMail },
 ];
 
 export function NavLinks() {
@@ -29,7 +30,7 @@ export function NavLinks() {
 /** Breadcrumb for the top bar: section name and today's date. */
 export function Crumb() {
   const path = usePathname();
-  const section = path.startsWith("/runs/") ? "Run board" : path.startsWith("/runs") || path.startsWith("/dashboard") ? "Dashboard" : "Upload";
+  const section = path.startsWith("/settings") ? "Email account" : path.startsWith("/runs/") ? "Run board" : path.startsWith("/runs") || path.startsWith("/dashboard") ? "Dashboard" : "Upload";
   const today = new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   return (
     <div className="crumb" suppressHydrationWarning>

@@ -74,7 +74,7 @@ async function sendOne(db: Db, runId: string, inviteId: string, now: () => Date)
       subject: msg.subject,
       text: msg.text,
       kind: msg.kind,
-      replyTo: replyToFor(runId, inviteId),
+      replyTo: await replyToFor(runId, inviteId),
     });
 
     if (result.status === "FAILED") {

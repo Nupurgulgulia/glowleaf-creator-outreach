@@ -114,6 +114,6 @@ export async function useFreshTestDb(): Promise<Db> {
     schemaReady = null;
   }
   const db = await getDb();
-  await db.exec("TRUNCATE runs, creators, invitations, messages, timers, events RESTART IDENTITY CASCADE");
+  await db.exec("TRUNCATE runs, creators, invitations, messages, timers, events, mail_accounts RESTART IDENTITY CASCADE");
   return db;
 }
