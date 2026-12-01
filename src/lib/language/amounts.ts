@@ -39,7 +39,7 @@ const AMOUNT_RE = new RegExp(
 const AUDIENCE_AFTER = /^\s*(\+\s*)?(followers?|subs(cribers)?|views|likes|fans|people|audience|reach|impressions|engagement|accounts|members|plays|streams)/i;
 /** "can't go below 15,000" / "won't do under 15k": the amount is the creator's minimum ask, not a contrast. */
 const FLOOR_BEFORE = /(can'?t|cannot|won'?t|will not|not able to|unable to|don'?t) (go|do (it|this)?|work|accept anything|take anything) (any )?(below|under|lower than|less than)\s*(the\s+)?(₹|rs\.?|inr)?\s*$/i;
-const CONTRAST_BEFORE = /(\bnot|instead of|rather than|than|\bvs\.?|versus|from|your|you offered|offered|offer of|offer is|above|over|below|under|beyond)\s*(the\s+)?(₹|rs\.?|inr)?\s*$/i;
+const CONTRAST_BEFORE = /(\bnot|instead of|rather than|than|\bvs\.?|versus|from|your|you offered|offered(?: me| us| them)?|(?:brand|company|client|someone|they) (?:paid|pays|is paying|was paying)(?: me)?|paid me|offer of|offer is|above|over|below|under|beyond)\s*(the\s+)?(₹|rs\.?|inr)?\s*$/i;
 
 const UNITS: Record<string, number> = {
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,

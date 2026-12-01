@@ -93,6 +93,7 @@ export const GOLDEN_REPLIES: GoldenReply[] = [
   { id: "deadline-change", body: "Happy to, but can we push the deadline to January? I'm travelling.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
   { id: "extra-deliverable", body: "I can add one more reel if you increase the fee a bit.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
   { id: "contract", body: "Yes. Please send the contract before I start.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
+  { id: "rival-offer-with-ask", body: "I usually charge 18,000 for a reel plus stories. I have 200k followers and my reels average 40k views. Another brand offered me 20k last month.", intent: "COUNTER_FEE", fee: 18000, decision: "COUNTER", decisionFee: 14000 },
   {
     id: "outlook-quoted-yes",
     body: "Yes, works for me!\n\nFrom: Team Glowleaf <glowleaf@gmail.com>\nSent: Saturday, 28 November 2026 10:02\nTo: Riya\nSubject: [INV-001] Collaboration invite\n\nFee: INR 10,000",

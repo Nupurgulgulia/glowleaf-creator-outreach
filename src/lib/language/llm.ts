@@ -7,8 +7,11 @@
  */
 export type LlmProvider = "anthropic" | "gemini";
 
+/** The Gemini key, with any whitespace or wrapping quotes from a copy-paste removed. */
 export function geminiKey(): string | null {
-  return process.env.GEMINI_API_KEY || process.env.gemini_api_key || process.env.GOOGLE_API_KEY || null;
+  const raw = process.env.GEMINI_API_KEY || process.env.gemini_api_key || process.env.GOOGLE_API_KEY || "";
+  const key = raw.trim().replace(/^["']|["']$/g, "").trim();
+  return key || null;
 }
 
 export function llmProvider(): LlmProvider | null {
