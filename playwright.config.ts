@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 /**
- * One UI smoke test (tests/ui). By default it starts `next dev` on port 3100 with an in-memory database and
+ * One UI smoke test (tests/ui). By default it builds the app and runs `next start` on port 3100 with an in-memory database and
  * log-only mail, so nothing is sent. To run it against a deployment instead:
  *   PLAYWRIGHT_BASE_URL=https://glowleaf-creator-outreach-rho.vercel.app npm run test:ui
  * (that uploads a real one-invitation run, so it sends real email in live mode).
@@ -24,10 +24,13 @@ export default defineConfig({
   webServer: external
     ? undefined
     : {
-        command: `npx next dev -p ${PORT}`,
+        // A production build, not `next dev`: dev mode hot-reloads the page whenever a source file changes, which made
+        // the test flaky right after edits.
+        command: `npx next build && npx next start -p ${PORT}`,
         url: `http://localhost:${PORT}/api/health`,
-        timeout: 180_000,
-        reuseExistingServer: !process.env.CI,
-        env: { MAIL_MODE: "log_only", DRY_RUN: "true", MAIL_PROVIDER: "log", LLM_PROVIDER: "none", DATABASE_URL: "", NODE_ENV: "development" },
+        timeout: 400_000,
+        // Never reuse: a server left running from an earlier build would test old code.
+        reuseExistingServer: false,
+        env: { MAIL_MODE: "log_only", DRY_RUN: "true", MAIL_PROVIDER: "log", LLM_PROVIDER: "none", DATABASE_URL: "" },
       },
 });
