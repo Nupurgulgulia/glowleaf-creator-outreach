@@ -14,6 +14,7 @@ import { logEvent } from "@/lib/audit";
 import { htmlToText } from "@/lib/language/cleaner";
 import { processEvent } from "@/lib/core/executor";
 import { getProvider, type InboundEmail } from "@/lib/mail/provider";
+import { describeMailError } from "@/lib/mail/providers/gmail";
 import { handleReply, inviteTagFrom, replyAddressTag } from "@/lib/replies/handle";
 import { advanceRun } from "@/lib/runs/advance";
 
@@ -109,7 +110,7 @@ export async function pollInbox(db: Db, limit = 25): Promise<PollResult> {
     mail = await provider.fetchNew(limit);
   } catch (e) {
     r.errors++;
-    await db.tx((q) => logEvent(q, null, null, "INBOX_POLL_FAILED", { provider: provider.name, error: (e as Error).message }));
+    await db.tx((q) => logEvent(q, null, null, "INBOX_POLL_FAILED", { provider: provider.name, error: describeMailError(e) }));
     return r;
   }
   r.fetched = mail.length;

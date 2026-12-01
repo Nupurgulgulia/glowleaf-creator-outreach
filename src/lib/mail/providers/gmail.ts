@@ -12,11 +12,34 @@ import type { InboundEmail, MailProvider, OutboundEmail, ProviderResult } from "
 
 const LOOKBACK_DAYS = 3;
 
-function creds() {
-  const user = process.env.GMAIL_USER;
-  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
+/** Removes whitespace and wrapping quotes left over from a copy-paste. */
+const clean = (v: string | undefined) => (v ?? "").trim().replace(/^["']|["']$/g, "").trim();
+
+export function creds() {
+  const user = clean(process.env.GMAIL_USER);
+  const pass = clean(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, "");
   if (!user || !pass) throw new Error("GMAIL_USER and GMAIL_APP_PASSWORD must be set for the Gmail provider.");
   return { user, pass };
+}
+
+/**
+ * A readable reason for a Gmail SMTP or IMAP failure. imapflow throws a bare "Command failed"; the server's own words
+ * are in responseText / serverResponseCode. Never includes the credentials.
+ */
+export function describeMailError(e: unknown): string {
+  const x = e as { message?: string; responseText?: string; serverResponseCode?: string; authenticationFailed?: boolean; code?: string; response?: string; responseCode?: number };
+  const parts = [x.message ?? String(e)];
+  if (x.serverResponseCode) parts.push(`[${x.serverResponseCode}]`);
+  if (x.responseText && x.responseText !== x.message) parts.push(x.responseText);
+  if (x.response && x.response !== x.message) parts.push(x.response);
+  if (x.code && !parts.join(" ").includes(x.code)) parts.push(`(${x.code})`);
+  let text = parts.join(" ").replace(/\s+/g, " ").trim();
+  if (x.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|535|Username and Password not accepted|BadCredentials/i.test(text)) {
+    text += " — Gmail refused the login: check GMAIL_USER is the full address and GMAIL_APP_PASSWORD is a 16-character app password for that same account (2-Step Verification must be on).";
+  } else if (/ALERT|Web login required|IMAP access is disabled|\[ALERT\]/i.test(text)) {
+    text += " — Gmail wants a browser sign-in or has IMAP turned off for this account.";
+  }
+  return text.slice(0, 500);
 }
 
 function imapClient() {
@@ -33,6 +56,28 @@ function isRetryable(e: unknown): boolean {
 
 const addrList = (a: AddressObject | AddressObject[] | undefined): string[] =>
   (Array.isArray(a) ? a : a ? [a] : []).flatMap((x) => x.value.map((v) => (v.address ?? "").toLowerCase())).filter(Boolean);
+
+/** Logs in to SMTP and IMAP without sending anything; reports each result. */
+export async function checkGmail(): Promise<{ user_domain: string; smtp: string; imap: string }> {
+  const { user, pass } = creds();
+  const result = { user_domain: user.includes("@") ? user.split("@")[1] : "(not a full address)", smtp: "ok", imap: "ok" };
+  const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+  try {
+    await transport.verify();
+  } catch (e) {
+    result.smtp = describeMailError(e);
+  } finally {
+    transport.close();
+  }
+  const client = imapClient();
+  try {
+    await client.connect();
+    await client.logout().catch(() => undefined);
+  } catch (e) {
+    result.imap = describeMailError(e);
+  }
+  return result;
+}
 
 export function gmailProvider(): MailProvider {
   return {
@@ -56,7 +101,7 @@ export function gmailProvider(): MailProvider {
         });
         return { ok: true, providerId: info.messageId || m.messageId };
       } catch (e) {
-        return { ok: false, providerId: "", error: (e as Error).message, retryable: isRetryable(e) };
+        return { ok: false, providerId: "", error: describeMailError(e), retryable: isRetryable(e) };
       } finally {
         transport.close();
       }
