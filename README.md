@@ -47,6 +47,22 @@ stop closes (NO_RESPONSE if never answered, otherwise DECLINED), and the summary
 Each manager gets exactly one email titled `Creator outreach summary` whose body is only lines like
 `INV-001 | CONFIRMED | 12000` (fee `-` unless confirmed), sorted by invitation id.
 
+## Negotiation writer (AI drafts, code decides)
+Code decides **what** to do and which numbers are allowed; a language model decides **how** to say it.
+For every creator email the app builds a *decision contract*: the action (INVITE, REMINDER, CLARIFY, COUNTER, CONFIRM,
+POLITE_DECLINE, HOLD, INFO_ANSWER), the only amounts allowed (the standard fee, the max fee for a counter, or the agreed
+fee), the brief's facts, the creator's last message with its key points, and a summary of the thread. Claude
+(`ANTHROPIC_COMPOSER_MODEL`, default `claude-sonnet-5-5`) drafts inside that contract. Code then checks the draft:
+only allowed amounts (no follower counts, no other offers, nothing in words), required facts present, no hint of a
+maximum before a counter, none of the promise words, 60 to 170 words, signed `SENDER_NAME`, no sentence repeated from
+the thread. A failing draft is redrafted once with the reasons; if it fails again the plain template is sent. Every
+contract, draft, validation result and fallback is in the conversation log (`DECISION`, `EMAIL_COMPOSED`).
+Without `ANTHROPIC_API_KEY` the plain templates are used and the rule-based classifier reads replies.
+
+Factual questions about the deliverables, deadline, fee, product or campaign are answered from the brief only, then the
+offer is restated (rule D15, at most two per invitation). Requests for a payment advance, free products, extra or
+different deliverables, a deadline change or a contract are escalated like exclusivity and ad reuse, with a category.
+
 ## Manager decisions on escalations
 The app never agrees or refuses an off-brief request on its own. Each `ESCALATION [INV-x]` email links to the run board
 (`/runs/{id}?invite=INV-x`), where the manager can **approve at a fee up to the max** or **decline politely**. The app then
@@ -137,14 +153,19 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | Variable | Needed | Purpose |
 |---|---|---|
 | `DATABASE_URL` | Production | Postgres connection string (Neon via the Vercel integration). Unset: in-memory PGlite |
-| `DRY_RUN` | | `false` to really send (default `true`) |
-| `RESEND_API_KEY` | To send | Resend API key |
-| `MAIL_FROM` | | Sender; defaults to `Glowleaf <onboarding@resend.dev>` |
-| `MAIL_TEST_RECIPIENT` | Without a domain | Deliver every email to this inbox (test-delivery mode) |
+| `MAIL_PROVIDER` | | `gmail` (default when Gmail credentials are set), `resend`, or `log` |
+| `MAIL_MODE` | Production | `live` to really send; `log_only` records only (refused in production unless `ALLOW_LOG_ONLY=true`). Legacy `DRY_RUN` is still honoured |
+| `GMAIL_USER` | For Gmail | The dedicated Gmail account that sends and receives |
+| `GMAIL_APP_PASSWORD` | For Gmail | 16-character app password: Google Account > Security > 2-Step Verification (on) > App passwords |
+| `SENDER_NAME` | | Display name and sign-off, default `Team Glowleaf` |
+| `RESEND_API_KEY` | For Resend | Resend API key |
+| `MAIL_FROM` | | Resend sender; defaults to `Team Glowleaf <onboarding@resend.dev>` |
+| `MAIL_TEST_RECIPIENT` | Resend, no domain | Deliver every email to this inbox. Never used with Gmail; refused in production unless `ALLOW_TEST_RECIPIENT=true` |
 | `REPLY_DOMAIN` | For email replies | Receiving domain for `reply+...@` addresses |
 | `RESEND_WEBHOOK_SECRET` | For email replies | Signing secret of the `email.received` webhook |
-| `ANTHROPIC_API_KEY` | Optional | Claude classifier; without it the rule-based classifier is used |
-| `ANTHROPIC_MODEL` | | Defaults to `claude-haiku-5-5` |
+| `ANTHROPIC_API_KEY` | Recommended | Claude reads replies and drafts every negotiation email; without it rules and templates are used |
+| `ANTHROPIC_MODEL` | | Reply classifier, default `claude-haiku-5-5` |
+| `ANTHROPIC_COMPOSER_MODEL` | | Negotiation writer, default `claude-sonnet-5-5` |
 | `TICK_SECRET` | Optional | Protects `/api/tick` |
 | `APP_URL` | Recommended | Public URL used for the "decide in the app" link in escalation emails |
 | `CONFIRM_BELOW_STANDARD_AT_ASK` | | `true` (default): an ask below standard confirms at the ask |
@@ -156,6 +177,7 @@ The schema is created automatically on first use (idempotent, under an advisory 
 ```bash
 npm test             # everything, in-process on an in-memory Postgres
 npm run typecheck
+RUN_LLM_EVALS=1 npm run test:evals   # 25 negotiation scenarios drafted by Claude and scored 1-5 by an LLM judge (needs ANTHROPIC_API_KEY)
 E2E_BASE_URL=https://glowleaf-creator-outreach-rho.vercel.app npm run test:live   # golden run against a deployment
 ```
 The suite covers the intake validator, the decision table plus 20,000 random property cases for the policy engine, the

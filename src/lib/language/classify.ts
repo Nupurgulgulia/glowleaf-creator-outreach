@@ -10,7 +10,7 @@
 import type { Classification } from "@/lib/core/types";
 import { readAmounts, type AmountReading } from "./amounts";
 import { callClaude, claudeConfigured, type ModelCall, type ReplyContext } from "./claude";
-import { classifyByRules, detectOffBrief, isOptOut } from "./rules";
+import { classifyByRules, detectLanguage, detectOffBrief, detectQuestion, isOptOut } from "./rules";
 
 export const MIN_CONFIDENCE = 0.6;
 
@@ -24,6 +24,20 @@ export interface ClassifyResult {
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").replace(/[‘’]/g, "'").trim();
 
 export async function classifyReply(
+  text: string,
+  ctx: ReplyContext,
+  opts: { isAuto?: boolean; model?: ModelCall | null } = {},
+): Promise<ClassifyResult> {
+  const r = await classifyCore(text, ctx, opts);
+  // Language and question topics from the rules fill any gap the model left.
+  const c = r.classification;
+  c.language ??= detectLanguage(text);
+  if (c.intent === "QUESTION" && !c.question_topics?.length) c.question_topics = detectQuestion(text);
+  c.key_points ??= [];
+  return r;
+}
+
+async function classifyCore(
   text: string,
   ctx: ReplyContext,
   opts: { isAuto?: boolean; model?: ModelCall | null } = {},

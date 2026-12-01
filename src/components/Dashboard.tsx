@@ -87,6 +87,7 @@ const RULES: Record<string, { label: string; outcome: string }> = {
   D7: { label: "Above max after counter", outcome: "DECLINED" },
   D8: { label: "Said no", outcome: "DECLINED" },
   D10: { label: "Unclear after clarifying", outcome: "DECLINED" },
+  D15: { label: "Question answered", outcome: "" },
   T_HARD_STOP: { label: "Time limit reached", outcome: "" },
   T_DELIVERY_FAILED: { label: "Email could not be delivered", outcome: "ESCALATED" },
 };
@@ -100,6 +101,7 @@ const EMAIL_LABELS: Record<string, string> = {
   CONFIRM: "Confirmation",
   DECLINE: "Polite no",
   HOLD: "Hold note",
+  INFO_ANSWER: "Answer to a question",
   RESOLVE_CONFIRM: "Manager-approved confirmation",
   RESOLVE_DECLINE: "Manager-declined close",
   ESCALATION: "Escalation to manager",
@@ -129,6 +131,12 @@ function escalationKind(reason: string | null): string {
   if (/reuse|ads|paid|whitelist|boost|usage/.test(r)) return "Content reuse in ads";
   if (r.includes("deliver")) return "Email could not be delivered";
   if (r.includes("fee check") || r.includes("guardrail")) return "Failed the fee safety check";
+  if (r.includes("advance")) return "Payment advance";
+  if (r.includes("free products")) return "Free products";
+  if (r.includes("deliverables")) return "Extra or different deliverables";
+  if (r.includes("deadline")) return "Deadline change";
+  if (r.includes("contract")) return "Contract";
+  if (r.includes("bounced")) return "Email bounced";
   return "Other";
 }
 

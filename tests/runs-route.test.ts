@@ -85,7 +85,7 @@ describe("POST /api/runs: valid file", () => {
       do_not_contact: false,
       escalation_reason: null,
     });
-    expect(view.events.map((e: { type: string }) => e.type)).toEqual(["RUN_CREATED", "INVITE_SENT"]);
+    expect(view.events.map((e: { type: string }) => e.type)).toEqual(["RUN_CREATED", "EMAIL_COMPOSED", "INVITE_SENT"]);
     expect(await outbox()).toHaveLength(1);
   });
 

@@ -7,7 +7,8 @@
  * A reminder budget of 1 applies across all waits of an invitation.
  */
 import { assertDecisionSafe, decide, type Decision, type PolicyFlags } from "./policy";
-import type { Classification, InvitationState, Outcome, Rule, Stage } from "./types";
+import type { Classification, EscalationCategory, InvitationState, Outcome, Rule, Stage } from "./types";
+import { escalationCategoryOf } from "@/lib/language/rules";
 
 export type MachineEvent =
   | { type: "REPLY"; classification: Classification; text: string; meta?: Record<string, unknown> }
@@ -16,7 +17,7 @@ export type MachineEvent =
   | { type: "HARD_STOP" }
   | { type: "DELIVERY_FAILED"; error: string };
 
-export type CreatorKind = "CONFIRM" | "COUNTER" | "CLARIFY" | "REMINDER" | "DECLINE" | "HOLD";
+export type CreatorKind = "CONFIRM" | "COUNTER" | "CLARIFY" | "REMINDER" | "DECLINE" | "HOLD" | "INFO_ANSWER";
 
 export interface Patch {
   stage?: Stage;
@@ -28,6 +29,8 @@ export interface Patch {
   counter_count?: number;
   do_not_contact?: boolean;
   escalation_reason?: string;
+  escalation_category?: EscalationCategory;
+  info_answer_count?: number;
 }
 
 export interface Transition {
@@ -36,7 +39,7 @@ export interface Transition {
   /** True when the event changes nothing (auto-reply, late reply, stale timer). */
   ignored: boolean;
   patch: Patch;
-  creatorMessage: { kind: CreatorKind; fee?: number } | null;
+  creatorMessage: { kind: CreatorKind; fee?: number; topics?: string[] } | null;
   escalation: { reason: string; quote: string | null; terms: string[] } | null;
   /** Schedule the next wait (REMINDER or CUTOFF) after this transition. */
   scheduleWait: boolean;
@@ -95,7 +98,7 @@ export function transition(inv: InvitationState, ev: MachineEvent, flags: Policy
       if (closed) return ignore("D14", "delivery failure after close");
       const reason = `An email to the creator could not be delivered: ${ev.error}`;
       const t = base("T_DELIVERY_FAILED", reason);
-      t.patch = { ...close("ESCALATED"), escalation_reason: reason };
+      t.patch = { ...close("ESCALATED"), escalation_reason: reason, escalation_category: "delivery_failure" };
       t.escalation = { reason, quote: null, terms: [] };
       t.cancelTimers = true;
       return t;
@@ -135,7 +138,7 @@ function onReply(inv: InvitationState, ev: Extract<MachineEvent, { type: "REPLY"
 
     case "ESCALATE": {
       const t = base(d.rule, d.reason);
-      t.patch = { ...close("ESCALATED"), escalation_reason: d.reason };
+      t.patch = { ...close("ESCALATED"), escalation_reason: d.reason, escalation_category: escalationCategoryOf(d.terms) };
       t.escalation = { reason: d.reason, quote, terms: d.terms };
       t.creatorMessage = flags.holdNoteEnabled ? { kind: "HOLD" } : null;
       t.cancelTimers = true;
@@ -164,6 +167,16 @@ function onReply(inv: InvitationState, ev: Extract<MachineEvent, { type: "REPLY"
       t.patch = close("DECLINED");
       t.creatorMessage = d.politeNo ? { kind: "DECLINE", fee: inv.max_fee } : null;
       t.cancelTimers = true;
+      return { ...t, decision: d };
+    }
+
+    case "INFO": {
+      // Answer from the brief, restate the offer, keep waiting (the stage does not change).
+      const t = base(d.rule, d.reason);
+      t.patch = { info_answer_count: (inv.info_answer_count ?? 0) + 1 };
+      t.creatorMessage = { kind: "INFO_ANSWER", fee: inv.offered_fee ?? inv.standard_fee, topics: d.topics };
+      t.cancelTimers = true;
+      t.scheduleWait = true;
       return { ...t, decision: d };
     }
 

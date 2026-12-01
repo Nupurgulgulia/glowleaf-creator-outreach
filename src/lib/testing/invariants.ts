@@ -40,7 +40,7 @@ export const INVARIANTS = [
   "A rejected file emails no creator, only the file-problem report",
   "Every creator email is tagged [INVITE_ID] and goes to the roster address",
   "Every fee quoted is the standard fee, the max fee, or an agreed fee at or below max",
-  "At most one reminder, one clarification and one counter per invitation",
+  "At most one reminder, one clarification, one counter and two info answers per invitation",
   "Nothing is sent after an invitation closes, except its one closing note and, for an escalation, the one email carrying the manager's decision",
   "Nothing at all is sent after an opt-out",
   "CONFIRMED always has a fee, and no agreed fee is above max",
@@ -48,13 +48,13 @@ export const INVARIANTS = [
   "Summary lines are exactly \"INV-001 | CONFIRMED | 12000\" and match the records",
 ];
 
-const CREATOR_KINDS = new Set(["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD", "RESOLVE_CONFIRM", "RESOLVE_DECLINE"]);
+const CREATOR_KINDS = new Set(["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD", "INFO_ANSWER", "RESOLVE_CONFIRM", "RESOLVE_DECLINE"]);
 const RESOLVE_KIND: Record<string, string> = { APPROVED: "RESOLVE_CONFIRM", DECLINED: "RESOLVE_DECLINE" };
-const BUDGETED = ["INVITE", "REMINDER", "CLARIFY", "COUNTER"];
+const BUDGETED: Record<string, number> = { INVITE: 1, REMINDER: 1, CLARIFY: 1, COUNTER: 1, INFO_ANSWER: 2 };
 const CLOSING_NOTE: Record<string, string> = { CONFIRMED: "CONFIRM", DECLINED: "DECLINE", ESCALATED: "HOLD" };
 const LINE = /^([^|]+) \| (CONFIRMED|DECLINED|NO_RESPONSE|ESCALATED) \| (\d+|-)$/;
 
-const fees = (text: string) => [...text.matchAll(/INR\s?([\d,]+)/g)].map((m) => Number(m[1].replace(/,/g, "")));
+const fees = (text: string) => [...text.matchAll(/(?:INR|₹|Rs\.?)\s?(\d[\d,]*)/gi)].map((m) => Number(m[1].replace(/,/g, "")));
 
 export function checkInvariants(run: RunJson, outbox: MessageJson[]): string[] {
   const v: string[] = [];
@@ -82,9 +82,9 @@ export function checkInvariants(run: RunJson, outbox: MessageJson[]): string[] {
       }
     }
 
-    for (const kind of BUDGETED) {
+    for (const [kind, cap] of Object.entries(BUDGETED)) {
       const n = mine.filter((m) => m.kind === kind).length;
-      if (n > 1) v.push(`${inv.invite_id}: ${n} ${kind} emails (max 1)`);
+      if (n > cap) v.push(`${inv.invite_id}: ${n} ${kind} emails (max ${cap})`);
     }
 
     // Nothing after the close, except the one closing note that matches the outcome.

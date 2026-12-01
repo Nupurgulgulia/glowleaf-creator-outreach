@@ -12,6 +12,7 @@ export type TemplateKind =
   | "CONFIRM"
   | "DECLINE"
   | "HOLD"
+  | "INFO_ANSWER"
   | "RESOLVE_CONFIRM"
   | "RESOLVE_DECLINE"
   | "ESCALATION"
@@ -65,12 +66,16 @@ export function composeInvite(s: CreatorSlots & { fee: number }): ComposedMessag
       "Please label the post as an ad, as ASCI guidelines require.",
       "",
       "Thank you,",
-      "Glowleaf",
+      senderName(),
     ].join("\n"),
   };
 }
 
-const signOff = ["", "Thank you,", "Glowleaf"];
+/** Sender name on every creator email (SENDER_NAME, default "Team Glowleaf"). */
+export function senderName(): string {
+  return (typeof process !== "undefined" && process.env?.SENDER_NAME?.trim()) || "Team Glowleaf";
+}
+const signOffLines = () => ["", "Thank you,", senderName()];
 
 export function composeReminder(s: CreatorSlots & { fee: number }): ComposedMessage {
   return {
@@ -81,7 +86,7 @@ export function composeReminder(s: CreatorSlots & { fee: number }): ComposedMess
       "",
       `A gentle nudge on our invite: ${formatFee(s.fee)} for ${s.deliverables} by ${s.post_deadline}.`,
       "A quick yes or no would help us plan.",
-      ...signOff,
+      ...signOffLines(),
     ].join("\n"),
   };
 }
@@ -95,7 +100,7 @@ export function composeClarify(s: CreatorSlots & { fee: number }): ComposedMessa
       "",
       `We want to get this right. We can offer ${formatFee(s.fee)} for ${s.deliverables} by ${s.post_deadline}.`,
       "Could you reply yes, no, or the fee you have in mind?",
-      ...signOff,
+      ...signOffLines(),
     ].join("\n"),
   };
 }
@@ -109,7 +114,7 @@ export function composeCounter(s: CreatorSlots & { fee: number }): ComposedMessa
       "",
       `Thank you for coming back to us. The most we can offer for this campaign is ${formatFee(s.fee)} for ${s.deliverables} by ${s.post_deadline}.`,
       "If that works, just reply yes.",
-      ...signOff,
+      ...signOffLines(),
     ].join("\n"),
   };
 }
@@ -122,22 +127,49 @@ export function composeConfirm(s: CreatorSlots & { fee: number }): ComposedMessa
       `Hi ${firstName(s.creator_name)},`,
       "",
       `Agreed at ${formatFee(s.fee)} for ${s.deliverables}, posted by ${s.post_deadline}.`,
-      "Our brand manager will share next steps. Please label the post as an ad, as ASCI guidelines require.",
-      ...signOff,
+      "Our brand manager will follow up with next steps.",
+      ...signOffLines(),
     ].join("\n"),
   };
 }
 
-export function composeDecline(s: CreatorSlots & { maxFee: number }): ComposedMessage {
+export function composeDecline(s: CreatorSlots & { maxFee?: number }): ComposedMessage {
   return {
     kind: "DECLINE",
     subject: `${creatorTag(s.invite_id)} Re: ${s.product}`,
     text: [
       `Hi ${firstName(s.creator_name)},`,
       "",
-      `Thank you for considering it. We are not able to go above ${formatFee(s.maxFee)} for this campaign, so we will leave it here.`,
-      "We hope to work together another time.",
-      ...signOff,
+      `Thank you for taking the time to consider ${s.product}. We are not able to move further on the fee for this campaign, so we will leave this one here.`,
+      "Thank you again for your interest, and all the best with your content.",
+      ...signOffLines(),
+    ].join("\n"),
+  };
+}
+
+const TOPIC_ANSWERS: Record<string, (s: CreatorSlots & { fee: number }) => string> = {
+  deadline: (s) => `The post should go live by ${s.post_deadline}.`,
+  deliverables: (s) => `The deliverables are ${s.deliverables}.`,
+  fee: (s) => `The fee for this collaboration is ${formatFee(s.fee)}.`,
+  product: (s) => `The collaboration is for ${s.product}.`,
+  campaign: (s) => `This is for our ${s.product} campaign.`,
+};
+
+/** INFO_ANSWER: answers only from the brief, then restates the offer with one call to action. */
+export function composeInfoAnswer(s: CreatorSlots & { fee: number; topics: string[] }): ComposedMessage {
+  const answers = [...new Set(s.topics)].map((t) => TOPIC_ANSWERS[t]?.(s)).filter((x): x is string => Boolean(x));
+  return {
+    kind: "INFO_ANSWER",
+    subject: `${creatorTag(s.invite_id)} Re: ${s.product}`,
+    text: [
+      `Hi ${firstName(s.creator_name)},`,
+      "",
+      "Thanks for the question, happy to clarify.",
+      ...(answers.length ? answers : ["I will check that with the team and come back to you."]),
+      "",
+      `To recap the offer: ${formatFee(s.fee)} for ${s.deliverables}, posted by ${s.post_deadline}.`,
+      "If that works for you, just reply yes and we will lock it in.",
+      ...signOffLines(),
     ].join("\n"),
   };
 }
@@ -150,7 +182,7 @@ export function composeHold(s: CreatorSlots): ComposedMessage {
       `Hi ${firstName(s.creator_name)},`,
       "",
       "Thanks for asking. That one is a decision for our brand manager, who will come back to you directly.",
-      ...signOff,
+      ...signOffLines(),
     ].join("\n"),
   };
 }
@@ -165,8 +197,8 @@ export function composeResolveConfirm(s: CreatorSlots & { fee: number }): Compos
       "",
       "Thanks for waiting while our brand manager looked at your request. We are happy to go ahead.",
       `Agreed at ${formatFee(s.fee)} for ${s.deliverables}, posted by ${s.post_deadline}.`,
-      "Our brand manager will confirm the details of your request with you directly. Please label the post as an ad, as ASCI guidelines require.",
-      ...signOff,
+      "Our brand manager will confirm the details of your request with you directly.",
+      ...signOffLines(),
     ].join("\n"),
   };
 }
@@ -181,7 +213,7 @@ export function composeResolveDecline(s: CreatorSlots): ComposedMessage {
       "",
       "Thanks for waiting while our brand manager looked at your request. Unfortunately we are not able to agree to it for this campaign, so we will leave this one here.",
       "We hope to work together another time.",
-      ...signOff,
+      ...signOffLines(),
     ].join("\n"),
   };
 }

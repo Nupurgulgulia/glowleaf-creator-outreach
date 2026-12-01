@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:live": "vitest run tests/e2e",
-    "demo": "node scripts/demo.mjs"
+    "demo": "node scripts/demo.mjs",
+    "test:evals": "vitest run tests/negotiation-evals.test.ts"
   },
   "engines": {
     "node": ">=20"

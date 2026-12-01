@@ -41,6 +41,7 @@ export const RUBRIC: Record<OutcomeName, { summary: string; rows: RubricRow[] }>
     rows: [
       { rule: "D2", when: "Asks for exclusivity", then: "ESCALATION email to the manager, optional hold note to the creator" },
       { rule: "D2", when: "Asks to reuse content in ads / paid media / whitelisting", then: "ESCALATION email to the manager, optional hold note to the creator" },
+      { rule: "D2", when: "Asks for a payment advance, free products, extra or different deliverables, a deadline change, or a contract", then: "ESCALATION email to the manager, optional hold note to the creator" },
       { rule: "Safety", when: "An email fails the fee check or can't be delivered", then: "Handed to the manager instead of risking a wrong send" },
     ],
   },
@@ -49,4 +50,4 @@ export const RUBRIC: Record<OutcomeName, { summary: string; rows: RubricRow[] }>
 export const OUTCOME_ORDER: OutcomeName[] = ["CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
 
 export const PRIORITY_NOTE =
-  "When one reply says several things, the first match wins: opt-out, then off-brief terms, then a fee, then yes/no, then unclear. Auto-replies are ignored.";
+  "When one reply says several things, the first match wins: opt-out, then off-brief requests, then a fee, then yes/no, then a factual question (answered from the brief, at most twice: rule D15), then unclear. Auto-replies are ignored.";

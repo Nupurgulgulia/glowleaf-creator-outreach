@@ -12,6 +12,7 @@ export interface GuardInvitation {
   reminder_count: number;
   clarification_count: number;
   counter_count: number;
+  info_answer_count?: number;
   standard_fee_snapshot: number;
   max_fee_snapshot: number;
   /** Set once a manager has decided an escalation (APPROVED / DECLINED). */
@@ -34,9 +35,9 @@ export interface GuardContext {
 
 export type GuardResult = { allow: true } | { allow: false; reason: string; feeViolation?: boolean };
 
-/** Every amount written as "INR 12,000" or "INR 1,20,000" in an outgoing body. */
+/** Every amount written with a currency marker in an outgoing body: INR 12,000 / ₹12,000 / Rs. 12000 / Rs 1,20,000. */
 export function feesInText(text: string): number[] {
-  return [...text.matchAll(/INR\s?([\d,]+)/g)].map((m) => Number(m[1].replace(/,/g, "")));
+  return [...text.matchAll(/(?:INR|₹|Rs\.?)\s?(\d[\d,]*)/gi)].map((m) => Number(m[1].replace(/,/g, "")));
 }
 
 export function allowedFees(inv: GuardInvitation, ctx: GuardContext): Set<number> {
@@ -45,7 +46,7 @@ export function allowedFees(inv: GuardInvitation, ctx: GuardContext): Set<number
   return s;
 }
 
-const CREATOR_KINDS: TemplateKind[] = ["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD", "RESOLVE_CONFIRM", "RESOLVE_DECLINE"];
+const CREATOR_KINDS: TemplateKind[] = ["INVITE", "REMINDER", "CLARIFY", "COUNTER", "CONFIRM", "DECLINE", "HOLD", "INFO_ANSWER", "RESOLVE_CONFIRM", "RESOLVE_DECLINE"];
 const RESOLVE_KINDS: TemplateKind[] = ["RESOLVE_CONFIRM", "RESOLVE_DECLINE"];
 
 export function checkCreatorMessage(inv: GuardInvitation, msg: GuardMessage, ctx: GuardContext): GuardResult {
@@ -74,6 +75,7 @@ export function checkCreatorMessage(inv: GuardInvitation, msg: GuardMessage, ctx
   if (msg.kind === "REMINDER" && inv.reminder_count >= 1) return { allow: false, reason: "reminder budget used" };
   if (msg.kind === "CLARIFY" && inv.clarification_count >= 1) return { allow: false, reason: "clarification budget used" };
   if (msg.kind === "COUNTER" && inv.counter_count >= 1) return { allow: false, reason: "counter budget used" };
+  if (msg.kind === "INFO_ANSWER" && (inv.info_answer_count ?? 0) >= 2) return { allow: false, reason: "info answer budget used" };
 
   // Every fee in the body must come from the roster (S, M) or be the creator's own F <= M.
   const allowed = allowedFees(inv, ctx);

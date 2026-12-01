@@ -12,7 +12,7 @@ export interface GoldenReply {
   headers?: Record<string, string>;
   intent: Intent;
   fee?: number | null;
-  decision: "CONFIRM" | "COUNTER" | "DECLINE" | "CLARIFY" | "ESCALATE" | "OPT_OUT" | "IGNORE";
+  decision: "CONFIRM" | "COUNTER" | "DECLINE" | "CLARIFY" | "ESCALATE" | "OPT_OUT" | "IGNORE" | "INFO";
   decisionFee?: number;
 }
 
@@ -68,7 +68,7 @@ export const GOLDEN_REPLIES: GoldenReply[] = [
   // Unclear
   { id: "hmm-maybe", body: "hmm, maybe", intent: "UNCLEAR", decision: "CLARIFY" },
   { id: "let-me-see", body: "let me see", intent: "UNCLEAR", decision: "CLARIFY" },
-  { id: "question", body: "What's the deadline again?", intent: "UNCLEAR", decision: "CLARIFY" },
+  { id: "question", body: "What's the deadline again?", intent: "QUESTION", decision: "INFO" },
   { id: "per-post", body: "10k per post", intent: "UNCLEAR", decision: "CLARIFY" },
   { id: "two-amounts", body: "Either 12000 or 13000, whatever suits you", intent: "UNCLEAR", decision: "CLARIFY" },
   { id: "empty", body: "   ", intent: "UNCLEAR", decision: "CLARIFY" },
@@ -82,4 +82,22 @@ export const GOLDEN_REPLIES: GoldenReply[] = [
   { id: "ooo", body: "I am currently out of office until 2 December with limited access to email.", intent: "AUTO_REPLY", decision: "IGNORE" },
   { id: "auto-header", body: "Thanks for your email.", headers: { "Auto-Submitted": "auto-replied" }, intent: "AUTO_REPLY", decision: "IGNORE" },
   { id: "auto-subject", body: "I will reply when I am back.", subject: "Automatic reply: [INV-001] Collaboration invite", intent: "AUTO_REPLY", decision: "IGNORE" },
+
+  // v3: factual questions (answered from the brief) and the wider off-brief list (escalated)
+  { id: "q-deliverables", body: "How many stories do you need?", intent: "QUESTION", decision: "INFO" },
+  { id: "q-budget", body: "What's your budget for this?", intent: "QUESTION", decision: "INFO" },
+  { id: "q-hinglish-deadline", body: "Post kab tak karna hai?", intent: "QUESTION", decision: "INFO" },
+  { id: "q-fee-is", body: "Is the fee INR 10,000 for the reel and both stories?", intent: "QUESTION", decision: "INFO" },
+  { id: "advance", body: "Yes, but I need 50% advance before I shoot.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
+  { id: "free-products", body: "Sure! Will you send me the products for free as well?", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
+  { id: "deadline-change", body: "Happy to, but can we push the deadline to January? I'm travelling.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
+  { id: "extra-deliverable", body: "I can add one more reel if you increase the fee a bit.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
+  { id: "contract", body: "Yes. Please send the contract before I start.", intent: "OFF_BRIEF_TERMS", decision: "ESCALATE" },
+  {
+    id: "outlook-quoted-yes",
+    body: "Yes, works for me!\n\nFrom: Team Glowleaf <glowleaf@gmail.com>\nSent: Saturday, 28 November 2026 10:02\nTo: Riya\nSubject: [INV-001] Collaboration invite\n\nFee: INR 10,000",
+    intent: "ACCEPT",
+    decision: "CONFIRM",
+    decisionFee: 10000,
+  },
 ];

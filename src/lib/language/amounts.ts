@@ -37,6 +37,8 @@ const AMOUNT_RE = new RegExp(
 );
 
 const AUDIENCE_AFTER = /^\s*(\+\s*)?(followers?|subs(cribers)?|views|likes|fans|people|audience|reach|impressions|engagement|accounts|members|plays|streams)/i;
+/** "can't go below 15,000" / "won't do under 15k": the amount is the creator's minimum ask, not a contrast. */
+const FLOOR_BEFORE = /(can'?t|cannot|won'?t|will not|not able to|unable to|don'?t) (go|do (it|this)?|work|accept anything|take anything) (any )?(below|under|lower than|less than)\s*(the\s+)?(₹|rs\.?|inr)?\s*$/i;
 const CONTRAST_BEFORE = /(\bnot|instead of|rather than|than|\bvs\.?|versus|from|your|you offered|offered|offer of|offer is|above|over|below|under|beyond)\s*(the\s+)?(₹|rs\.?|inr)?\s*$/i;
 
 const UNITS: Record<string, number> = {
@@ -100,7 +102,7 @@ export function readAmounts(text: string): AmountReading {
     if (AUDIENCE_AFTER.test(after)) excluded = "audience size";
     else if (!marked && value < 500) excluded = "small number (not a fee)";
     else if (!marked && /^(19|20)\d\d$/.test(g.num)) excluded = "looks like a year";
-    else if (CONTRAST_BEFORE.test(t.slice(Math.max(0, start - 24), start))) excluded = "contrasted, not proposed";
+    else if (!FLOOR_BEFORE.test(t.slice(Math.max(0, start - 40), start)) && CONTRAST_BEFORE.test(t.slice(Math.max(0, start - 24), start))) excluded = "contrasted, not proposed";
     all.push({ value, raw: m[0].trim(), index: start, marked, excluded });
   }
 
@@ -111,7 +113,7 @@ export function readAmounts(text: string): AmountReading {
     const after = t.slice((m.index ?? 0) + m[0].length);
     let excluded: string | null = null;
     if (AUDIENCE_AFTER.test(after)) excluded = "audience size";
-    else if (CONTRAST_BEFORE.test(before)) excluded = "contrasted, not proposed";
+    else if (!FLOOR_BEFORE.test(before) && CONTRAST_BEFORE.test(before)) excluded = "contrasted, not proposed";
     all.push({ value, raw: m[1].trim(), index: m.index ?? 0, marked: true, excluded });
   }
 

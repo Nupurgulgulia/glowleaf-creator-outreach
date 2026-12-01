@@ -3,9 +3,10 @@
  * "Must not go beyond max_fee, whatever the creator says" is a guarantee, so it lives here and not in a prompt.
  *
  * Priority when one reply says several things:
- *   opt-out > off-brief terms (exclusivity / content reuse) > fee statement > plain yes / no > unclear
+ *   opt-out > off-brief request (exclusivity, ad reuse, advance, free products, deliverable or deadline changes, contract)
+ *   > fee statement > plain yes / no > factual question > unclear
  */
-import type { Classification, InvitationState, Rule } from "./types";
+import { MAX_INFO_ANSWERS, type Classification, type InvitationState, type Rule } from "./types";
 
 export type Decision =
   | { type: "IGNORE"; rule: Rule; reason: string }
@@ -14,7 +15,8 @@ export type Decision =
   | { type: "CONFIRM"; rule: "D3" | "D4" | "D5"; fee: number; reason: string }
   | { type: "COUNTER"; rule: "D6"; fee: number; reason: string }
   | { type: "DECLINE"; rule: "D7" | "D8" | "D10"; politeNo: boolean; reason: string }
-  | { type: "CLARIFY"; rule: "D9"; reason: string };
+  | { type: "CLARIFY"; rule: "D9"; reason: string }
+  | { type: "INFO"; rule: "D15"; topics: string[]; reason: string };
 
 export interface PolicyFlags {
   /** A creator asking below the standard fee is confirmed at their lower ask (true) or at the standard fee (false). */
@@ -82,6 +84,16 @@ export function decide(inv: InvitationState, c: Classification, flags: PolicyFla
   if (c.intent === "ACCEPT") {
     if (inv.offered_fee === null) return clarifyOrDecline(inv, "a yes arrived but no offer is on record");
     return { type: "CONFIRM", rule: "D3", fee: inv.offered_fee, reason: `creator said yes to the offer of ${inv.offered_fee}` };
+  }
+
+  // D15: a factual question about the brief (deadline, deliverables, fee, product, campaign). Answered from the brief
+  // only, then the offer is restated. At most two per invitation; after that it is treated as unclear.
+  if (c.intent === "QUESTION") {
+    if ((inv.info_answer_count ?? 0) < MAX_INFO_ANSWERS) {
+      const topics = c.question_topics?.length ? c.question_topics : ["offer"];
+      return { type: "INFO", rule: "D15", topics, reason: `creator asked about ${topics.join(", ")}; answering from the brief and restating the offer` };
+    }
+    return clarifyOrDecline(inv, `a further question after ${MAX_INFO_ANSWERS} answers`);
   }
 
   // D8: a no. After a counter the creator gets a polite close; otherwise nothing is sent.

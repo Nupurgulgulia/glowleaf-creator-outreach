@@ -6,12 +6,15 @@
 import type { Db, Queryable } from "@/lib/db/client";
 import { logEvent } from "@/lib/audit";
 import { checkCreatorMessage, type GuardInvitation } from "@/lib/core/guardrail";
-import { composeInvite } from "@/lib/mail/templates";
+import { composeLog, draftCreatorEmail } from "@/lib/core/drafting";
 import { deliver, replyToFor } from "@/lib/mail/outbox";
 
 interface QueuedRow extends GuardInvitation {
   run_id: string;
   creator_id: string;
+  campaign: string;
+  niche: string | null;
+  offered_fee: number | null;
   product: string;
   deliverables: string;
   post_deadline: string;
@@ -42,7 +45,7 @@ export async function sendQueuedInvites(db: Db, runId: string, now: () => Date =
 async function sendOne(db: Db, runId: string, inviteId: string, now: () => Date): Promise<boolean> {
   return db.tx(async (q) => {
     const res = await q.query<QueuedRow>(
-      `SELECT i.*, c.name, c.email, (r.timing->>'reminder_after_s')::float AS reminder_after_s
+      `SELECT i.*, c.name, c.email, c.niche, (r.timing->>'reminder_after_s')::float AS reminder_after_s
          FROM invitations i
          JOIN creators c ON c.run_id = i.run_id AND c.creator_id = i.creator_id
          JOIN runs r ON r.id = i.run_id
@@ -54,14 +57,9 @@ async function sendOne(db: Db, runId: string, inviteId: string, now: () => Date)
     if (!inv) return false;
 
     const fee = inv.standard_fee_snapshot; // R1: the first offer is always the standard fee on file
-    const msg = composeInvite({
-      invite_id: inv.invite_id,
-      creator_name: inv.name,
-      product: inv.product,
-      deliverables: inv.deliverables,
-      post_deadline: inv.post_deadline,
-      fee,
-    });
+    const draft = await draftCreatorEmail(q, inv, "INVITE", fee);
+    const msg = draft.msg;
+    await logEvent(q, runId, inviteId, "EMAIL_COMPOSED", composeLog(draft), "R1");
     const guard = checkCreatorMessage(inv, { ...msg, to: inv.email }, { rosterEmail: inv.email });
     if (!guard.allow) {
       await logEvent(q, runId, inviteId, "GUARDRAIL_BLOCK", { kind: msg.kind, reason: guard.reason });

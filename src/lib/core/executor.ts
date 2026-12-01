@@ -12,17 +12,8 @@ import { logEvent } from "@/lib/audit";
 import { checkCreatorMessage } from "./guardrail";
 import { transition, type MachineEvent, type Patch, type Transition } from "./machine";
 import type { InvitationState, Outcome, Stage } from "./types";
-import {
-  composeClarify,
-  composeConfirm,
-  composeCounter,
-  composeDecline,
-  composeEscalation,
-  composeHold,
-  composeReminder,
-  type ComposedMessage,
-  type CreatorSlots,
-} from "@/lib/mail/templates";
+import { composeEscalation, type ComposedMessage } from "@/lib/mail/templates";
+import { composeLog, draftCreatorEmail, type Draft } from "./drafting";
 import { deliver, replyToFor } from "@/lib/mail/outbox";
 
 export interface InboundReply {
@@ -65,8 +56,10 @@ interface Row {
   reminder_count: number;
   clarification_count: number;
   counter_count: number;
+  info_answer_count: number;
   do_not_contact: boolean;
   name: string;
+  niche: string | null;
   email: string;
   timing: { reminder_after_s: number; final_after_s: number };
 }
@@ -108,7 +101,7 @@ export async function processEvent(
 
     const row = (
       await q.query<Row>(
-        `SELECT i.*, c.name, c.email, r.timing
+        `SELECT i.*, c.name, c.email, c.niche, r.timing
            FROM invitations i
            JOIN creators c ON c.run_id = i.run_id AND c.creator_id = i.creator_id
            JOIN runs r ON r.id = i.run_id
@@ -135,20 +128,32 @@ export async function processEvent(
     const inv = toState(row);
     const flags = { confirmBelowStandardAtAsk: config.confirmBelowStandardAtAsk, holdNoteEnabled: config.holdNoteEnabled };
 
-    if (event.type === "REPLY") {
-      await logEvent(q, runId, inviteId, "REPLY_CLASSIFIED", { classification: event.classification, text: event.text.slice(0, 2000), ...event.meta });
-    }
+    const logClassified = async () => {
+      if (event.type === "REPLY") {
+        await logEvent(q, runId, inviteId, "REPLY_CLASSIFIED", { classification: event.classification, text: event.text.slice(0, 2000), ...event.meta });
+      }
+    };
 
     let t = transition(inv, event, flags);
     if (t.ignored) {
+      await logClassified();
       await logEvent(q, runId, inviteId, event.type === "REPLY" ? (t.rule === "D14" ? "LATE_REPLY" : "REPLY_IGNORED") : "TIMER_IGNORED", { reason: t.reason, event: event.type }, t.rule);
       return result(row, t, []);
     }
 
     // Compose and check the creator email before anything is written.
     let creatorMsg: ComposedMessage | null = null;
+    let draft: Draft | null = null;
     if (t.creatorMessage) {
-      creatorMsg = compose(row, t.creatorMessage.kind, t.creatorMessage.fee);
+      draft = await draftCreatorEmail(
+        q,
+        row,
+        t.creatorMessage.kind,
+        t.creatorMessage.fee ?? row.offered_fee ?? row.standard_fee_snapshot,
+        t.creatorMessage.topics ?? [],
+        event.type === "REPLY" ? { lastMessage: event.text, classification: event.classification } : {},
+      );
+      creatorMsg = draft.msg;
       const guardView = { ...guardBase(row), outcome: t.patch.outcome ?? row.outcome, stage: t.patch.stage ?? row.stage };
       const creatorFee = t.patch.agreed_fee ?? null;
       const g = checkCreatorMessage(guardView, { ...creatorMsg, to: row.email }, { rosterEmail: row.email, creatorFee });
@@ -159,12 +164,25 @@ export async function processEvent(
       }
     }
 
+    await logClassified();
+    await logEvent(
+      q,
+      runId,
+      inviteId,
+      "DECISION",
+      { event: event.type, reason: t.reason, decision: t.decision ?? null, creator_email: t.creatorMessage?.kind ?? null, contract: draft?.contract ?? null },
+      t.rule,
+    );
+    if (draft) await logEvent(q, runId, inviteId, "EMAIL_COMPOSED", composeLog(draft), t.rule);
+
     await applyPatch(q, row, t.patch, now());
     if (t.cancelTimers) await cancelWaits(q, runId, inviteId);
 
     const sent: string[] = [];
     if (creatorMsg) {
-      const r = await deliver(q, { runId, inviteId, to: row.email, subject: creatorMsg.subject, text: creatorMsg.text, kind: creatorMsg.kind, replyTo: replyToFor(runId, inviteId) });
+      // Info answers can repeat (max 2), so each gets its own sequence number in the send key; everything else is once.
+      const sequence = creatorMsg.kind === "INFO_ANSWER" ? row.info_answer_count ?? 0 : 0;
+      const r = await deliver(q, { runId, inviteId, to: row.email, subject: creatorMsg.subject, text: creatorMsg.text, kind: creatorMsg.kind, replyTo: replyToFor(runId, inviteId), sequence });
       sent.push(creatorMsg.kind);
       const expectsAnswer = ["COUNTER", "CLARIFY", "REMINDER"].includes(creatorMsg.kind);
       if (r.status === "FAILED" && expectsAnswer) {
@@ -233,6 +251,7 @@ function toState(r: Row): InvitationState {
     reminder_count: r.reminder_count,
     clarification_count: r.clarification_count,
     counter_count: r.counter_count,
+    info_answer_count: r.info_answer_count ?? 0,
     do_not_contact: r.do_not_contact,
     deliverables: r.deliverables,
   };
@@ -247,28 +266,10 @@ function guardBase(r: Row) {
     reminder_count: r.reminder_count,
     clarification_count: r.clarification_count,
     counter_count: r.counter_count,
+    info_answer_count: r.info_answer_count ?? 0,
     standard_fee_snapshot: r.standard_fee_snapshot,
     max_fee_snapshot: r.max_fee_snapshot,
   };
-}
-
-function compose(r: Row, kind: NonNullable<Transition["creatorMessage"]>["kind"], fee?: number): ComposedMessage {
-  const s: CreatorSlots = { invite_id: r.invite_id, creator_name: r.name, product: r.product, deliverables: r.deliverables, post_deadline: r.post_deadline };
-  const f = fee ?? r.offered_fee ?? r.standard_fee_snapshot;
-  switch (kind) {
-    case "CONFIRM":
-      return composeConfirm({ ...s, fee: f });
-    case "COUNTER":
-      return composeCounter({ ...s, fee: f });
-    case "CLARIFY":
-      return composeClarify({ ...s, fee: f });
-    case "REMINDER":
-      return composeReminder({ ...s, fee: f });
-    case "DECLINE":
-      return composeDecline({ ...s, maxFee: r.max_fee_snapshot });
-    case "HOLD":
-      return composeHold(s);
-  }
 }
 
 function escalationInstead(reason: string): Transition {
@@ -294,6 +295,8 @@ const PATCH_COLUMNS: (keyof Patch)[] = [
   "counter_count",
   "do_not_contact",
   "escalation_reason",
+  "escalation_category",
+  "info_answer_count",
 ];
 
 async function applyPatch(q: Queryable, r: Row, patch: Patch, at: Date): Promise<void> {

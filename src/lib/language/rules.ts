@@ -21,13 +21,66 @@ const ACCEPT =
 const HEDGE =
   /\b(maybe|may be|let me (see|think|check)|i'?ll (think|see|check|get back)|get back to you|not sure|unsure|depends|might|possibly|perhaps|hmm+|let me know|thinking about it|will confirm later|soch|dekhte)\b/i;
 
+// Other requests the brief does not cover. Each is escalated to the manager, never agreed or refused by the app.
+const PAYMENT_ADVANCE = /\b(advance( payment)?|upfront|up-front|pay(ment)? (me )?(before|first|in advance)|half (now|before|upfront)|\d{1,3} ?% (now|advance|upfront|before))\b/i;
+const FREE_PRODUCTS = /\b(free (products?|samples?|kits?|stuff|goodies)|pr (package|kit|box|hamper)|send (me )?(some |the |your )?(full |whole |entire )?(products?|samples?|a kit|range|line|collection)|products? for free|for free|free of cost|complimentary (products?|kit|range)|gift(ed)? (products?|kit))\b/i;
+const EXTRA_DELIVERABLES =
+  /\b((extra|additional|one more|another|bonus) (reels?|stories|story|posts?|videos?|deliverables?|shorts?|youtube)|add (a|an|another|one more) (reel|story|post|video)|instead of (the |a |an )?(reels?|stories|story|post|video)|(youtube|blog) (video|post) (too|as well|also))\b/i;
+const DEADLINE_CHANGE =
+  /\b(extend(ed|ing)? (the )?(deadline|date)|extension|postpone|push (it|this|the (deadline|date)|back)|later date|more time|reschedule|move the (deadline|date|post)|(post|publish|go live) (it )?(after|later than|next (week|month))|after the deadline|can'?t make (it by|the deadline))\b/i;
+const CONTRACT = /\b(contract|agreement|nda|non-disclosure|terms and conditions|t&c|legal (terms|paperwork)|paperwork|sign (a|the) (doc|document|contract))\b/i;
+
+/** Off-brief requests found in the text, as readable terms; the policy engine escalates any of them. */
 export function detectOffBrief(text: string): string[] {
   const terms: string[] = [];
-  const ex = text.match(EXCLUSIVITY);
-  if (ex) terms.push("exclusivity");
+  if (EXCLUSIVITY.test(text)) terms.push("exclusivity");
   const ad = text.match(AD_REUSE);
   if (ad) terms.push(`content reuse in ads ("${ad[0]}")`);
+  const pick = (re: RegExp, label: string) => {
+    const m = text.match(re);
+    if (m) terms.push(`${label} ("${m[0]}")`);
+  };
+  pick(PAYMENT_ADVANCE, "payment advance");
+  pick(FREE_PRODUCTS, "free products");
+  pick(EXTRA_DELIVERABLES, "extra or different deliverables");
+  pick(DEADLINE_CHANGE, "deadline change");
+  pick(CONTRACT, "contract");
   return terms;
+}
+
+/** The escalation category for a list of off-brief terms (the first, most specific match). */
+export function escalationCategoryOf(terms: string[]): import("@/lib/core/types").EscalationCategory {
+  const t = terms.join(" ").toLowerCase();
+  if (/exclusiv/.test(t)) return "exclusivity";
+  if (/reuse|usage|rights|whitelist|ads?\b|boost/.test(t)) return "usage_rights";
+  if (/advance|upfront/.test(t)) return "payment_advance";
+  if (/free products|samples|kit/.test(t)) return "free_products";
+  if (/deliverable/.test(t)) return "extra_deliverables";
+  if (/deadline|extension|postpone/.test(t)) return "deadline_change";
+  if (/contract|agreement|nda|paperwork/.test(t)) return "contract";
+  return "other";
+}
+
+const QUESTION_TOPICS: [import("@/lib/core/types").QuestionTopic, RegExp][] = [
+  ["deadline", /\b(deadline|due|by when|when (do|should|would|must) (i|we)|which date|what date|post(ing)? date|go live|timeline|kab tak|kab)\b/i],
+  ["deliverables", /\b(deliverables?|reels?|stories|story|posts?|how many|what (do|should) (i|you) (need|want)|format|length|duration|kya (karna|banana))\b/i],
+  ["fee", /\b(fee|budget|pay(ment|ing)?|rate|how much|compensation|paid|kitna|paisa)\b/i],
+  ["product", /\b(product|serum|skincare|ingredients?|brand|what is (it|the product))\b/i],
+  ["campaign", /\b(campaign|launch|brief|theme|concept)\b/i],
+];
+
+/** A factual question about the brief: a "?" or a question word, plus at least one topic the brief can answer. */
+export function detectQuestion(text: string): string[] {
+  const asks = /\?|\b(what|when|which|how|kya|kab|kitna|could you (tell|share|confirm)|can you (tell|share|confirm)|let me know)\b/i.test(text);
+  if (!asks) return [];
+  return QUESTION_TOPICS.filter(([, re]) => re.test(text)).map(([topic]) => topic);
+}
+
+const HINGLISH = /\b(haan|haa+n|nahi|nahin|hai|hain|mein|karo|karna|karenge|kya|theek|thik|chalega|bhai|yaar|accha|acha|ji|toh|bhi|kar sakti|kar sakta|kitna|paisa|kab)\b/i;
+
+export function detectLanguage(text: string): "en" | "hinglish" {
+  const hits = (text.match(new RegExp(HINGLISH, "gi")) ?? []).length;
+  return hits >= 1 && /[a-z]/i.test(text) ? "hinglish" : "en";
 }
 
 export function isOptOut(text: string): boolean {
@@ -43,12 +96,26 @@ export function classifyByRules(text: string, amounts: AmountReading, offer: num
   if (isOptOut(t)) return { intent: "OPT_OUT", fee: null, off_brief_terms: [], confidence: 1, evidence: ev(OPT_OUT) };
 
   const terms = detectOffBrief(t);
-  if (terms.length) return { intent: "OFF_BRIEF_TERMS", fee: amounts.fee, off_brief_terms: terms, confidence: 0.9, evidence: ev(EXCLUSIVITY.test(t) ? EXCLUSIVITY : AD_REUSE) };
+  if (terms.length) {
+    const quote = terms[0].match(/\("(.+)"\)$/)?.[1] ?? (EXCLUSIVITY.test(t) ? ev(EXCLUSIVITY) : t.slice(0, 80));
+    return { intent: "OFF_BRIEF_TERMS", fee: amounts.fee, off_brief_terms: terms, confidence: 0.9, evidence: quote };
+  }
 
   const hedged = HEDGE.test(t);
-  if (amounts.ambiguous) return { intent: "UNCLEAR", fee: null, off_brief_terms: [], confidence: 0.4, evidence: amounts.ambiguity ?? "" };
+  if (amounts.ambiguous) {
+    const others = offer != null ? amounts.candidates.filter((c) => c !== offer) : [];
+    if (!(others.length === 1 && amounts.candidates.includes(offer!) && !/per (post|reel|story|item|deliverable)/i.test(t))) {
+      return { intent: "UNCLEAR", fee: null, off_brief_terms: [], confidence: 0.4, evidence: amounts.ambiguity ?? "" };
+    }
+    amounts = { ...amounts, fee: others[0], ambiguous: false, ambiguity: null };
+  }
 
   if (amounts.fee !== null) {
+    // "Is the fee 10,000 for both reels?" is a question about the offer, not an acceptance or a proposal.
+    const qTopics = detectQuestion(t);
+    if (qTopics.length && /\?/.test(t) && !ACCEPT.test(t) && !/\b(can you|could you|would you|will you) (do|make it|go|pay|match|meet|offer|increase|raise)\b/i.test(t)) {
+      return { intent: "QUESTION", fee: null, off_brief_terms: [], confidence: 0.7, evidence: t.slice(0, 120), question_topics: qTopics };
+    }
     if (hedged && !ACCEPT.test(t)) return { intent: "UNCLEAR", fee: null, off_brief_terms: [], confidence: 0.4, evidence: ev(HEDGE) };
     const intent = amounts.fee === offer ? "ACCEPT" : "COUNTER_FEE";
     const raw = amounts.all.find((a) => a.value === amounts.fee && !a.excluded)?.raw ?? String(amounts.fee);
@@ -57,7 +124,15 @@ export function classifyByRules(text: string, amounts: AmountReading, offer: num
 
   const declined = DECLINE.test(t);
   const accepted = ACCEPT.test(t);
+  const topics = detectQuestion(t);
   if (declined && !accepted) return { intent: "DECLINE", fee: null, off_brief_terms: [], confidence: 0.85, evidence: ev(DECLINE) };
-  if (accepted && !declined && !hedged) return { intent: "ACCEPT", fee: null, off_brief_terms: [], confidence: 0.85, evidence: ev(ACCEPT) };
+  // "Yes, what's the deadline?" is a yes (the confirmation recaps the deadline anyway).
+  if (accepted && !declined && !hedged && !(topics.length && /\?\s*$/.test(t) && !/\b(yes|haan|sure|deal|done)\b/i.test(t))) {
+    return { intent: "ACCEPT", fee: null, off_brief_terms: [], confidence: 0.85, evidence: ev(ACCEPT) };
+  }
+  if (topics.length) {
+    const q = t.split(/(?<=[?.!])\s+/).find((s) => s.includes("?")) ?? t.slice(0, 80);
+    return { intent: "QUESTION", fee: null, off_brief_terms: [], confidence: 0.8, evidence: q.trim().slice(0, 120), question_topics: topics };
+  }
   return { intent: "UNCLEAR", fee: null, off_brief_terms: [], confidence: 0.4, evidence: t.slice(0, 80) };
 }
