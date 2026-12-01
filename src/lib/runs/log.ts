@@ -139,7 +139,7 @@ export function eventSummary(type: string, p: P, rule: string | null): string {
     case "ESCALATED":
       return `Escalated to the brand manager: ${str(p.reason)}`;
     case "SUMMARY_SENT":
-      return `Summary email sent to ${Array.isArray(p.managers) ? p.managers.join(", ") : str(p.managers)}`;
+      return `Summary email sent to ${Array.isArray(p.managers) ? p.managers.map((m) => (m && typeof m === "object" ? str((m as P).to) : str(m))).join(", ") : str(p.managers)}`;
     case "SEND_FAILED":
       return `Could not send the ${words(str(p.kind))} email: ${str(p.error)}`;
     case "GUARDRAIL_BLOCK":
