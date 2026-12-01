@@ -138,7 +138,16 @@ async function main() {
   const check = await (await fetch(`${BASE}/api/runs/${runId}/check`)).json();
   console.log(`\n4) Safety checks: ${check.ok ? `all ${check.checked.length} hold` : "FAILED"}`);
   for (const v of check.violations) console.log(`  ✕ ${v}`);
-  console.log(`\nBoard: ${BASE}/runs/${runId}`);
+  const log = await (await fetch(`${BASE}/api/runs/${runId}/log?format=json`)).json();
+  const by = (d) => log.entries.filter((e) => e.direction === d).length;
+  console.log(`\n5) Conversation log: ${log.entries.length} entries (${by("sent")} emails sent, ${by("received")} received, ${by("system")} decisions and events)`);
+  const thread = log.entries.filter((e) => e.invite_id === "INV-003" && (e.email || e.type === "REPLY_CLASSIFIED" || e.type === "DECISION"));
+  console.log("  INV-003, as the thread view shows it:");
+  for (const e of thread) console.log(`    ${e.at_ist.slice(11, 19)}  ${e.summary.slice(0, 110)}${e.rule ? ` [${e.rule}]` : ""}`);
+  console.log(`\nBoard:            ${BASE}/runs/${runId}`);
+  console.log(`Conversation log: ${BASE}/runs/${runId}/log`);
+  console.log(`Thread INV-003:   ${BASE}/runs/${runId}/invitations/INV-003`);
+  console.log(`Transcript:       ${BASE}/api/runs/${runId}/log?format=txt`);
   if (!check.ok) process.exit(1);
 }
 

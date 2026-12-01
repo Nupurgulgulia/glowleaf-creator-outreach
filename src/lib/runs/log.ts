@@ -98,6 +98,8 @@ function eventKind(type: string): string {
 
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+/** "Sent", or what happened instead (log-only mode records emails without sending them). */
+const sentWord = (status: string) => (status === "SENT" ? "Sent" : status === "DRY_RUN" ? "Recorded (not sent):" : status === "PENDING" ? "Sending" : `${words(status)}:`);
 /** The first line of a reply, shortened, for when it has no subject. */
 const snippet = (body: string) => {
   const line = body.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
@@ -112,7 +114,7 @@ export function eventSummary(type: string, p: P, rule: string | null): string {
     case "RUN_REJECTED":
       return `File rejected${p.filename ? ` (${str(p.filename)})` : ""}: ${str(p.errors)} errors`;
     case "INVITE_SENT":
-      return `Invitation ${str(p.status).toLowerCase() || "sent"} at ${inr(p.fee) ?? "the standard fee"}`;
+      return `Invitation ${sentWord(str(p.status) || "SENT").toLowerCase()} at ${inr(p.fee) ?? "the standard fee"}`;
     case "REPLY_CLASSIFIED": {
       const c = (p.classification ?? {}) as P;
       const parts = [`intent ${str(c.intent) || "?"}`];
@@ -240,7 +242,7 @@ export async function getRunLog(db: Db, runId: string, inviteId: string | null =
       outcome: inv?.outcome ?? null,
       summary: inbound
         ? `Reply from ${str(m.from_addr)}: ${str(m.subject).trim() || snippet(str(m.body_text))}`
-        : `${failed ? "Failed to send" : str(m.status) === "SENT" ? "Sent" : `${words(str(m.status))}:`} ${kind} email to ${str(m.to_addr)}: ${str(m.subject)}`,
+        : `${failed ? "Failed to send" : sentWord(str(m.status))} ${kind} email to ${str(m.to_addr)}: ${str(m.subject)}`,
       email: {
         from: (m.from_addr as string) ?? null,
         to: (m.to_addr as string) ?? null,

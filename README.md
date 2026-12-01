@@ -23,6 +23,8 @@ plus a link to the run board so you can watch it live.
 - `/` upload a workbook; recent runs underneath.
 - `/runs` (or `/dashboard`) the dashboard: KPI tiles with sparklines, outcome mix, outcomes per run, why invitations closed (by rule), negotiation funnel, agreed fee vs the approved range, agreed fees over time, time to close, emails by type and escalation reasons. Date-range and campaign filters scope every chart; every chart has a hover tooltip and a table view; light and dark themes.
 - `/runs/{id}` one run: invitations with the rule and reason that closed each, a "Why each outcome" tab, every email, the audit log and the safety-check result.
+- `/runs/{id}/log` the **conversation log**: one timeline of every email sent and received, what the app understood from each reply, the rule it applied, how each email was written, state changes, timers, escalations and errors. Filter by invitation, creator, direction (sent, received, system), kind and outcome, search the text, and download a readable transcript (.txt), CSV or JSON. Refreshes every 5 s while the run is live.
+- `/runs/{id}/invitations/{inviteId}` the **thread view**: one conversation as a chat, each reply annotated with the intent and fee the app read, the evidence, the rule that fired and how the answer was written (AI draft or template, with any rejected attempts). Download buttons for that conversation.
 
 ## How it behaves
 | Creator does | App does | Rule |
@@ -89,6 +91,8 @@ invariant checker.
 | GET | `/api/runs?limit=N` | Runs newest first with outcome counts and agreed-fee totals (default 50, max 500) |
 | GET | `/api/runs/{id}` | Run status, counts, every invitation and the audit log (also advances due timers) |
 | GET | `/api/runs/{id}/outbox` | Every email sent and received, oldest first |
+| GET | `/api/runs/{id}/log?format=json\|csv\|txt` | The whole run's conversation log (events and emails merged, oldest first, times in UTC and IST). csv and txt download as files; json downloads with `&download=1`. Optional filters: `invite`, `creator`, `direction`, `kind`, `outcome`, `q` |
+| GET | `/api/runs/{id}/invitations/{inviteId}/log?format=json\|csv\|txt` | One conversation's log |
 | GET | `/api/runs/{id}/check` | Invariant checker: `{"ok": true, "violations": [], "checked": [...]}` |
 | POST | `/api/runs/{id}/invitations/{inviteId}/resolve` | Manager decision on an escalation: `{"decision": "APPROVE", "fee": 15000}` or `{"decision": "DECLINE"}` (fee never above max). 409 if not escalated or already decided |
 | POST | `/api/replies` | A creator reply: `{"invite_id", "from", "body", "subject"?, "message_id"?, "run_id"?}` |
@@ -116,8 +120,36 @@ clarification), hard stop 105 minutes after upload, all inside the 2-hour deadli
 `timing: {"reminder_after_s": 20, "final_after_s": 20, "hard_stop_s": 180}` with the upload.
 
 ## Email
-- `DRY_RUN=true` (the default) records every email in the outbox and sends nothing.
-- `DRY_RUN=false` + `RESEND_API_KEY` sends through Resend. Each send is tried up to 3 times (backoff on 429, 5xx and
+Mail goes through a provider interface (`src/lib/mail/provider.ts`): **Gmail** (SMTP to send, IMAP to read replies),
+**Resend**, or **log** (records only). Every email goes to the real address in the workbook; there is no hardcoded
+recipient in production.
+
+### Gmail setup (recommended)
+1. Create a dedicated Gmail account for the app (for example `glowleaf.outreach@gmail.com`), not a personal one.
+2. Turn on 2-Step Verification: Google Account > Security > 2-Step Verification.
+3. Create an app password: Google Account > Security > 2-Step Verification > **App passwords**
+   (https://myaccount.google.com/apppasswords). Name it "Glowleaf" and copy the 16 characters.
+4. In Vercel (Project > Settings > Environment Variables, marked **Sensitive**): `GMAIL_USER` = the address,
+   `GMAIL_APP_PASSWORD` = the app password, `MAIL_PROVIDER=gmail`, `MAIL_MODE=live`. Remove `MAIL_TEST_RECIPIENT` and
+   `ALLOW_TEST_RECIPIENT` (they only apply to Resend). Redeploy.
+5. Open `/api/health`: it reports the provider and mode (never the password).
+
+How it works with Gmail:
+- **Sending:** `smtp.gmail.com:465`. Each email is first written as PENDING under a unique key (invitation, kind,
+  recipient, sequence), then sent, then marked SENT or FAILED, so a retry or a double tick never sends twice. A free Gmail
+  account can send to about 500 recipients a day.
+- **Threading:** every email has a `Message-ID`; later emails in a conversation carry `In-Reply-To` and `References`,
+  and subjects keep the `[INV-001]` tag, so the whole negotiation stays in one thread for the creator.
+- **Reading replies:** the app reads unread mail from the last 3 days over IMAP whenever a run board or
+  `GET /api/runs/{id}` is open (at most every 20 s) and on every `/api/tick`. A reply is matched to its invitation by
+  the thread headers, then by the plus-address in `Reply-To` (`glowleaf.outreach+INV-001.ab12cd34@gmail.com`), then by
+  the subject tag plus the sender. Matched mail is marked read. A bounce escalates the invitation with the SMTP reason;
+  unmatched mail is kept in the log as `INBOUND_UNMATCHED`.
+
+### Other modes
+- `MAIL_MODE=log_only` (or legacy `DRY_RUN=true`, the local default) records every email in the outbox and sends nothing.
+  Production refuses it unless `ALLOW_LOG_ONLY=true`.
+- `MAIL_PROVIDER=resend` + `RESEND_API_KEY` sends through Resend. Each send is tried up to 3 times (backoff on 429, 5xx and
   network errors) with a stable `Idempotency-Key`, so a retry never produces a second copy. A send that still fails
   escalates the invitation instead of leaving the creator waiting.
 - Emails in a conversation carry `Message-ID`, `In-Reply-To` and `References`, so they thread in the inbox.
@@ -125,7 +157,7 @@ clarification), hard stop 105 minutes after upload, all inside the 2-hour deadli
   so every email goes to that inbox, with "(for creator@...)" in the subject and a note at the top. The outbox, checks
   and summary still use the real recipients. Unset it once a domain is verified. The live app runs in this mode.
 
-### Replies by email
+### Replies by email with Resend
 Invitations set `Reply-To: reply+INV-001.<run8>@REPLY_DOMAIN`. Use your Resend receiving domain (`<id>.resend.app`,
 under Emails > Receiving > ... > Receiving address; no domain needed) or a verified domain. Add a Resend webhook for
 `email.received` pointing at `/api/inbound/email` and put its signing secret in `RESEND_WEBHOOK_SECRET`. The webhook
@@ -166,8 +198,10 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | `ANTHROPIC_API_KEY` | Recommended | Claude reads replies and drafts every negotiation email; without it rules and templates are used |
 | `ANTHROPIC_MODEL` | | Reply classifier, default `claude-haiku-5-5` |
 | `ANTHROPIC_COMPOSER_MODEL` | | Negotiation writer, default `claude-sonnet-5-5` |
-| `GEMINI_API_KEY` (or `gemini_api_key`) | Alternative | Google Gemini reads replies and drafts emails when no Anthropic key is set |
+| `GEMINI_API_KEY` (or `gemini_api_key`, `GOOGLE_API_KEY`) | Alternative | Gemini reads replies and drafts emails when no Anthropic key is set. Accepts an AI Studio key (`AIza…`), a Vertex AI express key (`AQ.…`) or an OpenRouter key (`sk-or-…`, also as `OPENROUTER_API_KEY`) |
 | `GEMINI_MODEL` | | Gemini model id; default `gemini-flash-latest`, falling back to `gemini-2.5-flash` |
+| `OPENROUTER_MODEL` | | Model used with an OpenRouter key, default `google/gemini-2.5-flash` |
+| `EVAL_SECRET` | Optional | Enables `GET /api/evals` (scored negotiation evals on the deployment); send it as `x-eval-secret` |
 | `LLM_PROVIDER` | | Force `anthropic`, `gemini` or `none` |
 | `TICK_SECRET` | Optional | Protects `/api/tick` |
 | `APP_URL` | Recommended | Public URL used for the "decide in the app" link in escalation emails |
@@ -178,18 +212,34 @@ The schema is created automatically on first use (idempotent, under an advisory 
 
 ## Tests
 ```bash
-npm test             # everything, in-process on an in-memory Postgres
+npm test             # everything, in-process on an in-memory Postgres (about 320 tests)
 npm run typecheck
-RUN_LLM_EVALS=1 npm run test:evals   # 25 negotiation scenarios drafted by Claude and scored 1-5 by an LLM judge (needs ANTHROPIC_API_KEY)
+npm run test:ui      # Playwright UI smoke test; starts `next dev` with log-only mail (once: npx playwright install chromium)
+RUN_LLM_EVALS=1 npm run test:evals   # 25 negotiation scenarios drafted by the model and scored 1-5 by an LLM judge
 E2E_BASE_URL=https://glowleaf-creator-outreach-rho.vercel.app npm run test:live   # golden run against a deployment
+SMOKE_MAILBOX=you.test@gmail.com SMOKE_APP_PASSWORD=... npm run smoke:gmail      # live smoke test with real email
 ```
+- **Live smoke test** (`scripts/smoke-gmail.mjs`): uploads one invitation to a second Gmail account you control (also the
+  manager), replies from it asking 18,000, checks that exactly one counter at 14,000 arrives in the same thread, replies
+  yes, then checks the confirmation, the exact summary line, the safety checks and the downloadable log. Needs the app on
+  Gmail.
+- **Scored evals on the deployment:** `GET /api/evals?offset=0&limit=3` with header `x-eval-secret: <EVAL_SECRET>` drafts and
+  scores three scenarios per call with the configured model. Latest run: average 4.91 / 5 over 26 scenarios, no hard-rule
+  breaks, 22 of 26 written by the model (the other 4 were sent as the template after the model's drafts ran short).
+- **Chaos checks** (`tests/chaos.test.ts`, `tests/timers.test.ts`, `tests/gmail-inbox.test.ts`): the language model down
+  (rules read every reply, templates write every email, the run completes and every check holds), cron never firing
+  (status polls alone advance the run), two ticks at once, the inbox poll failing (logged, the tick carries on), and the
+  same message seen twice (handled once).
+- **Logging:** every email sent or received has a log entry, every creator email has its `EMAIL_COMPOSED` entry, every
+  decision has a rule and its contract, UPDATE and DELETE on `events` are rejected, and the three download formats are
+  checked for the whole run and for one invitation.
 The suite covers the intake validator, the decision table plus 20,000 random property cases for the policy engine, the
 state machine and executor, a 41-reply classifier golden set with model cross-checks, the HTTP routes, exactly-once timers
 on a fake clock, chaos checks (concurrent ticks and duplicate replies), Resend sending, retries and threading, the signed
 inbound webhook, and the invariant checker over full golden runs.
 
-**CI** (`.github/workflows/ci.yml`) runs typecheck, the full suite and a production build on every push and pull
-request. Running the workflow by hand with "live" ticked also runs the live golden run and the demo against the
+**CI** (`.github/workflows/ci.yml`) runs typecheck, the full suite (with the invariant checker over every golden run),
+a production build and the Playwright UI smoke test on every push and pull request. Running the workflow by hand with "live" ticked also runs the live golden run and the demo against the
 deployment.
 
 ## Layout
@@ -197,10 +247,12 @@ deployment.
 src/lib/intake     workbook parser and all-or-nothing validator
 src/lib/core       policy engine (pure), state machine (pure), executor (one transaction per event), guardrail
 src/lib/language   reply cleaner, amount parser, rule classifier, Claude classifier with cross-checks
-src/lib/runs       run factory, outreach, timers, tick worker, completion and summary
-src/lib/mail       templates, sender (Resend, retries, test delivery), outbox (threading), manager notifier
-src/lib/inbound    Resend webhook signature check and received-email fetch
+src/lib/runs       run factory, outreach, timers, tick worker, completion and summary, conversation log and exports
+src/lib/mail       provider interface (Gmail, Resend, log), templates, HTML emails, sender, outbox (PENDING-first, threading)
+src/lib/inbound    Gmail inbox poll (reply matching, bounces), Resend webhook signature check
 src/lib/testing    invariant checker
 src/app            pages (upload, run board) and API routes
 scripts/demo.mjs   end-to-end demo against any deployment
+scripts/smoke-gmail.mjs  live smoke test with a real test mailbox
+tests/ui           Playwright UI smoke test
 ```
