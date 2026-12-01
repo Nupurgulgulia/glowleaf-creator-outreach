@@ -61,6 +61,19 @@ async function imapClient() {
   return new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: imapAuth(auth), logger: false, socketTimeout: 20_000 });
 }
 
+/**
+ * Does this message belong to a campaign? Only these are opened, handled and marked read; the rest of the inbox is
+ * never read. Matches what the reply matcher can use: an [INV-x] subject tag, a reply in a thread we started (our
+ * Message-IDs end in @outreach.glowleaf), our plus-address (name+INV-001.ab12cd34@...), or a bounce.
+ */
+export function isCampaignMail(h: { subject: string; from: string[]; to: string[]; inReplyTo: string; references: string }): boolean {
+  if (/\[?\bINV-\d{2,}\b/i.test(h.subject)) return true;
+  if (/@outreach\.glowleaf>/i.test(`${h.inReplyTo} ${h.references}`)) return true;
+  if (h.to.some((a) => /\+inv-\d+/i.test(a))) return true;
+  if (h.from.some((a) => /^(mailer-daemon|postmaster)@/i.test(a))) return true;
+  return /^(delivery status notification|undeliverable|undelivered mail|mail delivery (failed|subsystem)|returned mail|failure notice|address not found)/i.test(h.subject.trim());
+}
+
 /** SMTP reply codes 5xx are permanent (bad address, rejected); 4xx and network errors are worth retrying. */
 function isRetryable(e: unknown): boolean {
   const code = (e as { responseCode?: number }).responseCode;
@@ -135,7 +148,26 @@ export function gmailProvider(): MailProvider {
       try {
         const since = new Date(Date.now() - LOOKBACK_DAYS * 864e5);
         const uids = (await client.search({ seen: false, since }, { uid: true })) || [];
-        const take = uids.slice(0, limit);
+        if (!uids.length) return out;
+        // The connected account may be someone's own inbox. Look at headers only (no body, nothing marked read) and
+        // keep just the mail that belongs to a campaign; everything else is left exactly as it was.
+        const relevant: number[] = [];
+        for await (const h of client.fetch(uids.slice(-200).join(","), { uid: true, envelope: true, headers: ["references"] }, { uid: true })) {
+          const env = h.envelope;
+          const refs = h.headers ? h.headers.toString("utf8") : "";
+          if (
+            isCampaignMail({
+              subject: env?.subject ?? "",
+              from: (env?.from ?? []).map((a) => a.address ?? ""),
+              to: [...(env?.to ?? []), ...(env?.cc ?? [])].map((a) => a.address ?? ""),
+              inReplyTo: env?.inReplyTo ?? "",
+              references: refs,
+            })
+          ) {
+            relevant.push(h.uid);
+          }
+        }
+        const take = relevant.slice(0, limit);
         if (!take.length) return out;
         for await (const msg of client.fetch(take.join(","), { uid: true, source: true }, { uid: true })) {
           if (!msg.source) continue;

@@ -151,7 +151,8 @@ export async function pollInbox(db: Db, limit = 25): Promise<PollResult> {
       if (!match) {
         r.unmatched++;
         await db.tx((q) =>
-          logEvent(q, null, null, "INBOUND_UNMATCHED", { from: m.from, to: m.to, subject: m.subject, message_id: m.messageId, text: body.slice(0, 2000) }),
+          // Who and what only: the body of mail that matched no invitation is not kept.
+          logEvent(q, null, null, "INBOUND_UNMATCHED", { from: m.from, subject: m.subject, message_id: m.messageId }),
         );
         done.push(m.uid);
         continue;

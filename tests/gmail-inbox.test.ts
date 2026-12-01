@@ -9,6 +9,7 @@ import { useFreshTestDb, type Db } from "@/lib/db/client";
 import { providerOverride, type InboundEmail, type MailProvider, type OutboundEmail } from "@/lib/mail/provider";
 import { deliver } from "@/lib/mail/outbox";
 import { pollInbox, isBounce, bounceReason } from "@/lib/inbound/poll";
+import { isCampaignMail } from "@/lib/mail/providers/gmail";
 import { config } from "@/lib/config";
 import { mailRuntime } from "@/lib/mail/sender";
 import { CREATOR_HEADER, INVITE_HEADER, makeWorkbook } from "./helpers/workbook";
@@ -245,5 +246,21 @@ describe("Production guard and conversation log", () => {
     await db.tx((q) => logEvent(q, runId, null, "TEST", { gmail_app_password: "secret!", nested: { apiKey: "k" }, ok: 1 }));
     const p = (await db.query<{ payload: Record<string, unknown> }>(`SELECT payload FROM events WHERE type='TEST'`)).rows[0].payload;
     expect(p).toEqual({ gmail_app_password: "[redacted]", nested: { apiKey: "[redacted]" }, ok: 1 });
+  });
+});
+
+describe("only campaign mail is read from the connected inbox", () => {
+  const h = (p: Partial<Parameters<typeof isCampaignMail>[0]>) => isCampaignMail({ subject: "", from: ["someone@gmail.com"], to: ["me@gmail.com"], inReplyTo: "", references: "", ...p });
+  it("picks replies, plus-addressed mail and bounces", () => {
+    expect(h({ subject: "Re: [INV-001] Collaboration invite: Glow Serum" })).toBe(true);
+    expect(h({ subject: "Re: hello", inReplyTo: "<invite.inv-001.ab12cd34.riya@outreach.glowleaf>" })).toBe(true);
+    expect(h({ subject: "ok", references: "<a@x> <counter.inv-002.ab12cd34.aman@outreach.glowleaf>" })).toBe(true);
+    expect(h({ to: ["me+INV-003.ab12cd34@gmail.com"] })).toBe(true);
+    expect(h({ from: ["mailer-daemon@googlemail.com"], subject: "Delivery Status Notification (Failure)" })).toBe(true);
+  });
+  it("leaves the owner's other mail alone", () => {
+    expect(h({ subject: "Your order has shipped" })).toBe(false);
+    expect(h({ subject: "Invoice INV2024 attached" })).toBe(false);
+    expect(h({ subject: "Re: lunch?", inReplyTo: "<abc@mail.gmail.com>" })).toBe(false);
   });
 });
