@@ -514,3 +514,13 @@ a.status-chip { text-decoration: none; }
   .pipeline { gap: 6px; }
   .pipe-track { height: 140px; }
 }
+.status-wrap { position: relative; }
+button.status-chip { font: inherit; font-size: 12px; cursor: pointer; }
+button.status-chip:hover { border-color: var(--border-strong); }
+.status-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); width: 300px; z-index: 40;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px 16px; box-shadow: var(--shadow-lg);
+  font-size: 13px; color: var(--text-2);
+}
+.status-pop strong { color: var(--text); }
+.status-pop p { margin: 6px 0 0; line-height: 1.5; }

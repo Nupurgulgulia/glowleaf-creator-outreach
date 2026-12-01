@@ -43,6 +43,16 @@ describe("HTML emails", () => {
     }
   });
 
+  it("asks every email client to keep it in light mode", () => {
+    for (const m of creatorMails) {
+      const html = renderEmailHtml(m);
+      expect(html).toContain('<meta name="color-scheme" content="light only">');
+      expect(html).toContain("color-scheme:light only");
+      expect(html).toContain("[data-ogsc] .gl-card");
+      expect(html).toMatch(/class="gl-card" style="background-color:#ffffff;background-image:linear-gradient\(#ffffff,#ffffff\)/);
+    }
+  });
+
   it("escape creator- and file-supplied text", () => {
     const html = renderEmailHtml(composeInvite({ ...slots, fee: 10000 }));
     expect(html).not.toContain("<b>Launch</b>");

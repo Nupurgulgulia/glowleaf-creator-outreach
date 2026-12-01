@@ -83,15 +83,29 @@ function heroNumber(value: string, caption: string, color = C.ink): string {
 </td></tr></table>`;
 }
 
+/**
+ * Keeps the email light in clients that would otherwise switch it to dark:
+ * - Apple Mail / iOS Mail honour `color-scheme: light only` (meta tag + CSS) and do not recolour.
+ * - Outlook.com / Outlook apps tag elements with [data-ogsc] / [data-ogsb] when they recolour; these rules put the
+ *   original light colours back.
+ * - Gmail's apps leave background images alone, so every background also carries a same-colour linear-gradient image.
+ * Gmail's mobile apps can still adjust text colours on their own in full dark mode; that cannot be switched off.
+ */
+const LIGHT_ONLY_CSS = `:root{color-scheme:light only;supported-color-schemes:light only}
+@media (prefers-color-scheme:dark){.gl-bg{background-color:#f5f4f8!important}.gl-card{background-color:#ffffff!important}}
+[data-ogsc] .gl-card,[data-ogsb] .gl-card{background-color:#ffffff!important}
+[data-ogsc] .gl-bg,[data-ogsb] .gl-bg{background-color:#f5f4f8!important}`;
+
 function shell(opts: { preheader: string; badge?: Badge; body: string; footer: string }): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
+<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>${LIGHT_ONLY_CSS}</style>
 <title>${esc(opts.preheader)}</title></head>
-<body style="margin:0;padding:0;background:${C.bg};-webkit-text-size-adjust:100%">
+<body class="gl-bg" style="margin:0;padding:0;background:${C.bg};background-image:linear-gradient(${C.bg},${C.bg});color:${C.ink2};color-scheme:light only;-webkit-text-size-adjust:100%">
 <span style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(opts.preheader)}</span>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:${C.bg};background-image:radial-gradient(700px 380px at 90% -10%,rgba(196,181,253,0.40),transparent 70%),radial-gradient(640px 380px at 10% -10%,rgba(253,206,189,0.40),transparent 70%)"><tr><td align="center" style="padding:30px 12px 36px">
+<table class="gl-bg" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:${C.bg};background-image:radial-gradient(700px 380px at 90% -10%,rgba(196,181,253,0.40),transparent 70%),radial-gradient(640px 380px at 10% -10%,rgba(253,206,189,0.40),transparent 70%),linear-gradient(${C.bg},${C.bg})"><tr><td align="center" style="padding:30px 12px 36px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px">
 <!--NOTICE-->
 <!--BRAND--><tr><td style="padding:0 4px 16px">
@@ -101,7 +115,7 @@ function shell(opts: { preheader: string; badge?: Badge; body: string; footer: s
     <td style="padding-left:8px;font-family:${SANS};font-size:13px;color:${C.muted}">Creator outreach</td>
   </tr></table>
 </td></tr><!--/BRAND-->
-<tr><td style="background-color:${C.card};border:1px solid ${C.line2};border-radius:28px;padding:32px 32px 28px;font-family:${SANS};color:${C.ink2};font-size:15px;line-height:1.65">
+<tr><td class="gl-card" style="background-color:${C.card};background-image:linear-gradient(${C.card},${C.card});border:1px solid ${C.line2};border-radius:28px;padding:32px 32px 28px;font-family:${SANS};color:${C.ink2};font-size:15px;line-height:1.65">
 ${opts.badge ? eyebrow(opts.badge) : ""}
 ${opts.body}
 </td></tr>
