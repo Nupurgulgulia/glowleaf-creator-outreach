@@ -4,12 +4,14 @@
  * LLM_PROVIDER=anthropic|gemini|none forces a choice.
  *
  * Gemini is called over its REST API with a JSON response schema, so the output is structured like Claude's.
+ * The same key variable may hold an OpenRouter key ("sk-or-..."); the model is then reached through OpenRouter
+ * (default google/gemini-2.5-flash, OPENROUTER_MODEL to change it) with a JSON schema response format.
  */
 export type LlmProvider = "anthropic" | "gemini";
 
 /** The Gemini key, with any whitespace or wrapping quotes from a copy-paste removed. */
 export function geminiKey(): string | null {
-  const raw = process.env.GEMINI_API_KEY || process.env.gemini_api_key || process.env.GOOGLE_API_KEY || "";
+  const raw = process.env.GEMINI_API_KEY || process.env.gemini_api_key || process.env.GOOGLE_API_KEY || process.env.OPENROUTER_API_KEY || "";
   const key = raw.trim().replace(/^["']|["']$/g, "").trim();
   return key || null;
 }
@@ -42,9 +44,81 @@ function geminiModels(preferred?: string): string[] {
   return [...new Set([preferred, process.env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash"].filter((m): m is string => Boolean(m)))];
 }
 
+const isOpenRouterKey = (key: string) => key.startsWith("sk-or-");
+
+export function openRouterModel(): string {
+  return process.env.OPENROUTER_MODEL?.trim() || "google/gemini-2.5-flash";
+}
+
 export function geminiModelName(): string {
   const key = geminiKey();
+  if (key && isOpenRouterKey(key)) return openRouterModel();
   return key ? geminiTargets(key)[0].model : geminiModels()[0];
+}
+
+/** Gemini-style schema -> standard JSON Schema (for OpenRouter's json_schema response format). */
+export function toJsonSchema(sch: GeminiSchema): Record<string, unknown> {
+  switch (sch.type) {
+    case "OBJECT":
+      return { type: "object", properties: Object.fromEntries(Object.entries(sch.properties).map(([k, v]) => [k, toJsonSchema(v)])), required: sch.required ?? Object.keys(sch.properties), additionalProperties: false };
+    case "ARRAY":
+      return { type: "array", items: toJsonSchema(sch.items) };
+    case "STRING":
+      return sch.enum ? { type: sch.nullable ? ["string", "null"] : "string", enum: sch.enum } : { type: sch.nullable ? ["string", "null"] : "string" };
+    default: {
+      const t = sch.type.toLowerCase();
+      return { type: sch.nullable ? [t, "null"] : t };
+    }
+  }
+}
+
+/** One structured call through OpenRouter (OpenAI-compatible chat completions). */
+async function openRouterJson<T>(key: string, opts: { system: string; user: string; schema: GeminiSchema; temperature?: number; timeoutMs?: number; maxTokens?: number }): Promise<T | null> {
+  const formats: Record<string, unknown>[] = [
+    { type: "json_schema", json_schema: { name: "result", strict: true, schema: toJsonSchema(opts.schema) } },
+    { type: "json_object" },
+  ];
+  for (const response_format of formats) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 25_000);
+    try {
+      const res = await llmRuntime.fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${key}`,
+          "x-title": "Glowleaf Creator Outreach",
+          ...(process.env.APP_URL ? { "http-referer": process.env.APP_URL } : {}),
+        },
+        body: JSON.stringify({
+          model: openRouterModel(),
+          messages: [
+            { role: "system", content: `${opts.system}\n\nRespond with one JSON object only, matching this JSON schema:\n${JSON.stringify(toJsonSchema(opts.schema))}` },
+            { role: "user", content: opts.user },
+          ],
+          response_format,
+          temperature: opts.temperature ?? 0.2,
+          max_tokens: opts.maxTokens ?? 4096,
+        }),
+      });
+      if (res.status === 400 && response_format.type === "json_schema") continue; // model without schema support
+      if (!res.ok) {
+        console.warn(`[openrouter] ${openRouterModel()} HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, " ").slice(0, 300)}`);
+        return null;
+      }
+      const out = (await res.json()) as { choices?: { message?: { content?: string | null; refusal?: string | null }; finish_reason?: string }[] };
+      const text = out.choices?.[0]?.message?.content?.trim();
+      if (!text) return null;
+      return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")) as T;
+    } catch (e) {
+      console.warn(`[openrouter] ${openRouterModel()} call failed: ${(e as Error).message}`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
 }
 
 /** A small subset of OpenAPI schema, as Gemini's responseSchema expects. */
@@ -67,6 +141,7 @@ export const llmRuntime = { fetch: (...a: Parameters<typeof fetch>) => fetch(...
 export async function geminiJson<T>(opts: { system: string; user: string; schema: GeminiSchema; temperature?: number; timeoutMs?: number; maxTokens?: number }): Promise<T | null> {
   const key = geminiKey();
   if (!key) return null;
+  if (isOpenRouterKey(key)) return openRouterJson<T>(key, opts);
   const shape = `key starts "${key.slice(0, 4)}", ${key.length} chars`;
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: opts.system }] },

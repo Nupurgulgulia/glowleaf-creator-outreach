@@ -95,6 +95,18 @@ describe("Gemini calls", () => {
     expect(calls[0].url.startsWith("https://generativelanguage.googleapis.com/")).toBe(true);
   });
 
+  it("sends OpenRouter keys (sk-or-) to OpenRouter with a JSON schema, defaulting to Gemini 2.5 Flash", async () => {
+    process.env.GEMINI_API_KEY = "sk-or-v1-" + "z".repeat(64);
+    reply = () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ a: 5 }) } }] }), { status: 200 });
+    const r = await geminiJson<{ a: number }>({ system: "s", user: "u", schema: { type: "OBJECT", properties: { a: { type: "NUMBER", nullable: true } } } });
+    expect(r).toEqual({ a: 5 });
+    expect(calls[0].url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(calls[0].body).toMatchObject({
+      model: "google/gemini-2.5-flash",
+      response_format: { type: "json_schema", json_schema: { schema: { type: "object", properties: { a: { type: ["number", "null"] } }, required: ["a"] } } },
+    });
+  });
+
   it("classifies a reply, and the code's cross-checks still apply to Gemini's answer", async () => {
     reply = () => ok({ intent: "COUNTER_FEE", fee: 18000, question_topics: [], off_brief_terms: [], key_points: ["has 200k followers"], language: "en", confidence: 0.9, evidence: "18,000" });
     const r = await classifyReply("I charge 18,000, I have 200k followers", ctx);
