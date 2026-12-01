@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { Classification } from "@/lib/core/types";
+import { geminiJson, llmProvider, type GeminiSchema } from "./llm";
 
 export const ClassificationSchema = z.object({
   intent: z.enum(["ACCEPT", "COUNTER_FEE", "DECLINE", "QUESTION", "OFF_BRIEF_REQUEST", "OPT_OUT", "UNCLEAR", "AUTO_REPLY"]),
@@ -53,6 +54,48 @@ Rules:
 Replies may mix Hindi and English, e.g. "haan, 12k mein theek hai" means "yes, 12k is fine".`;
 
 let client: Anthropic | null = null;
+
+/** Gemini response schema mirroring ClassificationSchema. */
+const GEMINI_CLASSIFICATION: GeminiSchema = {
+  type: "OBJECT",
+  properties: {
+    intent: { type: "STRING", enum: ["ACCEPT", "COUNTER_FEE", "DECLINE", "QUESTION", "OFF_BRIEF_REQUEST", "OPT_OUT", "UNCLEAR", "AUTO_REPLY"] },
+    fee: { type: "NUMBER", nullable: true },
+    question_topics: { type: "ARRAY", items: { type: "STRING" } },
+    off_brief_terms: { type: "ARRAY", items: { type: "STRING" } },
+    key_points: { type: "ARRAY", items: { type: "STRING" } },
+    language: { type: "STRING", enum: ["en", "hinglish"] },
+    confidence: { type: "NUMBER" },
+    evidence: { type: "STRING" },
+  },
+  required: ["intent", "fee", "question_topics", "off_brief_terms", "key_points", "language", "confidence", "evidence"],
+};
+
+function userPrompt(text: string, ctx: ReplyContext): string {
+  return [
+    `Offer context: invite ${ctx.invite_id}, product "${ctx.product}", deliverables "${ctx.deliverables}".`,
+    `Outstanding offer: ${ctx.outstanding_offer != null ? `INR ${ctx.outstanding_offer}` : "none"}${ctx.counter_made ? " (this is already our final counter)" : ""}.`,
+    "",
+    "<reply>",
+    text.slice(0, 6000),
+    "</reply>",
+  ].join("\n");
+}
+
+/** Same task, same rules, same output shape, answered by Google Gemini. */
+export const callGemini: ModelCall = async (text, ctx) => {
+  const o = await geminiJson<z.infer<typeof ClassificationSchema>>({ system: SYSTEM, user: userPrompt(text, ctx), schema: GEMINI_CLASSIFICATION, temperature: 0, timeoutMs: 15_000 });
+  const parsed = o ? ClassificationSchema.safeParse(o) : null;
+  if (!parsed?.success) return null;
+  const v = parsed.data;
+  return { ...v, intent: v.intent === "OFF_BRIEF_REQUEST" ? "OFF_BRIEF_TERMS" : v.intent };
+};
+
+/** The classifier for the configured provider, or null (rules only). */
+export function configuredClassifier(): ModelCall | null {
+  const p = llmProvider();
+  return p === "anthropic" ? callClaude : p === "gemini" ? callGemini : null;
+}
 
 export function claudeConfigured(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY);

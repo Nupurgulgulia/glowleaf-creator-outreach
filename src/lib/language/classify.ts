@@ -9,14 +9,17 @@
  */
 import type { Classification } from "@/lib/core/types";
 import { readAmounts, type AmountReading } from "./amounts";
-import { callClaude, claudeConfigured, type ModelCall, type ReplyContext } from "./claude";
+import { configuredClassifier, type ModelCall, type ReplyContext } from "./claude";
+import { llmProvider } from "./llm";
 import { classifyByRules, detectLanguage, detectOffBrief, detectQuestion, isOptOut } from "./rules";
 
 export const MIN_CONFIDENCE = 0.6;
 
+const modelSource = (): "claude" | "gemini" => (llmProvider() === "gemini" ? "gemini" : "claude");
+
 export interface ClassifyResult {
   classification: Classification;
-  source: "rules" | "claude" | "rules-fallback";
+  source: "rules" | "claude" | "gemini" | "rules-fallback";
   notes: string[];
   amounts: AmountReading;
 }
@@ -54,7 +57,7 @@ async function classifyCore(
   }
   if (!text.trim()) return { classification: rules, source: "rules", notes: ["empty after cleaning"], amounts };
 
-  const model = opts.model === undefined ? (claudeConfigured() ? callClaude : null) : opts.model;
+  const model = opts.model === undefined ? configuredClassifier() : opts.model;
   if (!model) return { classification: rules, source: "rules", notes: ["no model configured"], amounts };
 
   const m = await model(text, ctx);
@@ -74,11 +77,11 @@ async function classifyCore(
     if (!seen) {
       notes.push(`model fee ${c.fee} not found in the reply`);
       if (c.intent === "ACCEPT") c.fee = null; // a plain yes still confirms the outstanding offer
-      else return { classification: { ...c, intent: "UNCLEAR", fee: null }, source: "claude", notes, amounts };
+      else return { classification: { ...c, intent: "UNCLEAR", fee: null }, source: modelSource(), notes, amounts };
     } else if (!amounts.candidates.includes(c.fee)) {
       // Present in the text but only as an audience size or an amount the creator was rejecting.
       notes.push(`model fee ${c.fee} is not the creator's proposal in the text`);
-      return { classification: { ...c, intent: "UNCLEAR", fee: null }, source: "claude", notes, amounts };
+      return { classification: { ...c, intent: "UNCLEAR", fee: null }, source: modelSource(), notes, amounts };
     }
   }
   if (c.intent === "COUNTER_FEE" && c.fee === null) notes.push("fee intent without a fee");
@@ -89,7 +92,7 @@ async function classifyCore(
 
   if (c.confidence < MIN_CONFIDENCE && c.intent !== "OFF_BRIEF_TERMS" && c.intent !== "OPT_OUT") {
     notes.push(`low confidence ${c.confidence}`);
-    return { classification: { ...c, intent: "UNCLEAR", fee: null }, source: "claude", notes, amounts };
+    return { classification: { ...c, intent: "UNCLEAR", fee: null }, source: modelSource(), notes, amounts };
   }
-  return { classification: c, source: "claude", notes, amounts };
+  return { classification: c, source: modelSource(), notes, amounts };
 }

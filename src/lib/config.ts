@@ -60,6 +60,9 @@ export const config = {
   get hasAnthropic() {
     return Boolean(process.env.ANTHROPIC_API_KEY);
   },
+  get hasGemini() {
+    return Boolean(process.env.GEMINI_API_KEY || process.env.gemini_api_key || process.env.GOOGLE_API_KEY);
+  },
   get hasResend() {
     return Boolean(process.env.RESEND_API_KEY);
   },

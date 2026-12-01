@@ -1,4 +1,5 @@
 import { config } from "./config";
+import { llmProvider } from "./language/llm";
 import { testRecipient } from "./mail/sender";
 
 export const APP_VERSION = "0.1.0";
@@ -16,7 +17,8 @@ export function healthReport(now: Date = new Date()) {
     inbound: { reply_domain: Boolean(process.env.REPLY_DOMAIN), webhook_signed: Boolean(process.env.RESEND_WEBHOOK_SECRET) },
     configured: {
       database: config.hasDatabase,
-      classifier: config.hasAnthropic,
+      classifier: config.hasAnthropic || config.hasGemini,
+      llm: llmProvider() ?? "none",
       mail: config.mailProvider !== "log",
       gmail: config.hasGmail,
       resend: config.hasResend,

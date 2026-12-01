@@ -166,6 +166,9 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | `ANTHROPIC_API_KEY` | Recommended | Claude reads replies and drafts every negotiation email; without it rules and templates are used |
 | `ANTHROPIC_MODEL` | | Reply classifier, default `claude-haiku-5-5` |
 | `ANTHROPIC_COMPOSER_MODEL` | | Negotiation writer, default `claude-sonnet-5-5` |
+| `GEMINI_API_KEY` (or `gemini_api_key`) | Alternative | Google Gemini reads replies and drafts emails when no Anthropic key is set |
+| `GEMINI_MODEL` | | Gemini model id; default `gemini-flash-latest`, falling back to `gemini-2.5-flash` |
+| `LLM_PROVIDER` | | Force `anthropic`, `gemini` or `none` |
 | `TICK_SECRET` | Optional | Protects `/api/tick` |
 | `APP_URL` | Recommended | Public URL used for the "decide in the app" link in escalation emails |
 | `CONFIRM_BELOW_STANDARD_AT_ASK` | | `true` (default): an ask below standard confirms at the ask |

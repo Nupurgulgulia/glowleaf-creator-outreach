@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { DecisionContract } from "@/lib/language/composer";
+import { geminiJson, llmProvider, type GeminiSchema } from "@/lib/language/llm";
 
 export const CRITERIA = [
   "addresses_points",
@@ -46,7 +47,20 @@ For criteria that do not apply to this action, give 5. Return JSON only.`;
 
 let client: Anthropic | null = null;
 
+const GEMINI_SCORE: GeminiSchema = {
+  type: "OBJECT",
+  properties: Object.fromEntries([...CRITERIA.map((k) => [k, { type: "NUMBER" }]), ["notes", { type: "STRING" }]]) as Record<string, GeminiSchema>,
+  required: [...CRITERIA, "notes"],
+};
+
 export async function judge(contract: DecisionContract, body: string): Promise<JudgeScore> {
+  const user = `Decision contract:\n${JSON.stringify(contract, null, 2)}\n\nThe email that was sent:\n<email>\n${body}\n</email>`;
+  if (llmProvider() === "gemini") {
+    const o = await geminiJson<JudgeScore>({ system: SYSTEM, user, schema: GEMINI_SCORE, temperature: 0, timeoutMs: 60_000 });
+    const parsed = o ? Score.safeParse(o) : null;
+    if (!parsed?.success) throw new Error("judge returned no score");
+    return parsed.data;
+  }
   client ??= new Anthropic({ timeout: 60_000, maxRetries: 2 });
   const res = await client.messages.parse({
     model: process.env.EVAL_JUDGE_MODEL || "claude-sonnet-5-5",

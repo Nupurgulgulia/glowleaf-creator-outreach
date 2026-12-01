@@ -7,19 +7,20 @@
  *  - With RUN_LLM_EVALS=1 and ANTHROPIC_API_KEY: the real composer drafts, every draft must pass validation, and an LLM
  *    judge scores each email 1-5 on eight criteria. The run fails if any hard rule breaks or the average is below 4.
  *
- * Run the scored version:  RUN_LLM_EVALS=1 npm run test:evals
+ * Run the scored version:  RUN_LLM_EVALS=1 npm run test:evals   (uses Claude or Gemini, whichever key is set)
  */
 import { describe, it, expect } from "vitest";
 import { classifyReply } from "@/lib/language/classify";
 import { decide, type Decision } from "@/lib/core/policy";
 import { buildContract, templateFor, type DraftRow } from "@/lib/core/drafting";
 import type { CreatorKind } from "@/lib/core/machine";
-import { callComposer, composeBody, validateDraft } from "@/lib/language/composer";
+import { composeBody, configuredComposer, validateDraft } from "@/lib/language/composer";
+import { llmProvider } from "@/lib/language/llm";
 import { feesInText } from "@/lib/core/guardrail";
 import type { InvitationState } from "@/lib/core/types";
 import { average, CRITERIA, judge, type JudgeScore } from "./helpers/judge";
 
-const LIVE = process.env.RUN_LLM_EVALS === "1" && Boolean(process.env.ANTHROPIC_API_KEY);
+const LIVE = process.env.RUN_LLM_EVALS === "1" && llmProvider() !== null;
 
 const row: DraftRow = {
   run_id: "eval",
@@ -145,7 +146,7 @@ describe.skipIf(!LIVE)("negotiation evals: drafted by the model and scored by an
         if (!p.kind) continue;
         const contract = buildContract(row, p.kind, p.fee, p.topics, { lastMessage: s.message, classification: p.classification });
         const tpl = templateFor(row, p.kind, p.fee, p.topics);
-        const draft = await composeBody(contract, tpl.text, [], callComposer);
+        const draft = await composeBody(contract, tpl.text, [], configuredComposer());
         const problems = hardRuleProblems(draft.body, contract, draft.source === "template");
         const score = await judge(contract, draft.body);
         results.push({ id: s.id, source: draft.source, problems, score, body: draft.body });

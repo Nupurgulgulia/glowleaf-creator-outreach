@@ -115,7 +115,7 @@ export async function draftCreatorEmail(
   const base = templateFor(r, kind, fee, topics);
   const { previousBodies, summary } = await thread(q, r.run_id, r.invite_id);
   const contract = buildContract(r, kind, fee, topics, ctx, summary);
-  const compose = await composeBody(contract, base.text, previousBodies, draftingRuntime.model);
+  const compose = draftingRuntime.model === undefined ? await composeBody(contract, base.text, previousBodies) : await composeBody(contract, base.text, previousBodies, draftingRuntime.model);
   return { msg: { ...base, text: compose.body }, contract, compose };
 }
 
