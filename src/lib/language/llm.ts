@@ -24,13 +24,27 @@ export function llmProvider(): LlmProvider | null {
   return null;
 }
 
+const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+const VERTEX_EXPRESS = "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent";
+
+/**
+ * Where to send a request, in order. Vertex AI express-mode keys ("AQ." prefix) go to Vertex first; AI Studio keys
+ * ("AIza") go to the Gemini API first. Each endpoint is tried with its usual model ids.
+ */
+function geminiTargets(key: string): { endpoint: string; model: string }[] {
+  const studio = geminiModels().map((model) => ({ endpoint: GEMINI_API, model }));
+  const vertex = [...new Set([process.env.GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.0-flash-001"].filter((m): m is string => Boolean(m)))].map((model) => ({ endpoint: VERTEX_EXPRESS, model }));
+  return key.startsWith("AQ.") ? [...vertex, ...studio] : [...studio, ...vertex];
+}
+
 /** Gemini model ids to try, in order: GEMINI_MODEL first, then the current Flash alias, then a pinned Flash. */
 function geminiModels(preferred?: string): string[] {
   return [...new Set([preferred, process.env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash"].filter((m): m is string => Boolean(m)))];
 }
 
 export function geminiModelName(): string {
-  return geminiModels()[0];
+  const key = geminiKey();
+  return key ? geminiTargets(key)[0].model : geminiModels()[0];
 }
 
 /** A small subset of OpenAPI schema, as Gemini's responseSchema expects. */
@@ -64,7 +78,8 @@ export async function geminiJson<T>(opts: { system: string; user: string; schema
       maxOutputTokens: opts.maxTokens ?? 4096,
     },
   });
-  for (const model of geminiModels()) {
+  const targets = geminiTargets(key);
+  for (const { endpoint, model } of targets) {
     // Standard AI Studio keys go in x-goog-api-key; some credentials are only accepted as a Bearer token or as ?key=.
     // The first mode that works is remembered for later calls.
     const modes = [...new Set([workingAuth, "header", "bearer", "query"].filter((m): m is AuthMode => Boolean(m)))];
@@ -73,7 +88,7 @@ export async function geminiJson<T>(opts: { system: string; user: string; schema
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
       try {
-        const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const base = endpoint.replace("{model}", encodeURIComponent(model));
         const headers: Record<string, string> = { "content-type": "application/json" };
         if (mode === "header") headers["x-goog-api-key"] = key;
         if (mode === "bearer") headers["authorization"] = `Bearer ${key}`;
@@ -110,10 +125,8 @@ export async function geminiJson<T>(opts: { system: string; user: string; schema
         clearTimeout(timer);
       }
     }
-    if (!modelMissing) {
-      console.warn(`[gemini] no way of sending the credential was accepted (${shape}). Create a key at https://aistudio.google.com/apikey.`);
-      return null;
-    }
+    if (!modelMissing) console.warn(`[gemini] ${new URL(endpoint.replace("{model}", "m")).host} did not accept the credential (${shape})`);
   }
+  console.warn(`[gemini] no endpoint accepted the credential (${shape}). Use an AI Studio key (AIza...) or a Vertex AI express key (AQ....).`);
   return null;
 }
