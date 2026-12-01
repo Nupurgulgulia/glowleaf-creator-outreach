@@ -13,13 +13,14 @@ export function appUrl(): string | null {
   return vercel ? `https://${vercel}` : null;
 }
 
-export type MailProviderName = "gmail" | "resend" | "log";
+export type MailProviderName = "agentmail" | "gmail" | "resend" | "log";
 
 export const config = {
-  /** Which mail provider sends and receives. Default: Gmail when GMAIL_USER is set, else Resend when its key is set. */
+  /** Which mail provider sends and receives. MAIL_PROVIDER wins; otherwise AgentMail, then Gmail, then Resend, by which is configured. */
   get mailProvider(): MailProviderName {
     const v = process.env.MAIL_PROVIDER?.trim().toLowerCase();
-    if (v === "gmail" || v === "resend" || v === "log") return v;
+    if (v === "agentmail" || v === "gmail" || v === "resend" || v === "log") return v;
+    if (process.env.AGENTMAIL_API_KEY && process.env.AGENTMAIL_INBOX) return "agentmail";
     if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) return "gmail";
     if (process.env.RESEND_API_KEY) return "resend";
     return "log";
@@ -42,7 +43,7 @@ export const config = {
   get mailConfigError(): string | null {
     if (!this.isProduction || flag("ALLOW_LOG_ONLY", false)) return null;
     if (this.mailMode === "log_only") return "MAIL_MODE is log_only in production; set MAIL_MODE=live (or ALLOW_LOG_ONLY=true).";
-    if (this.mailProvider === "log") return "No mail provider is configured in production; set GMAIL_USER and GMAIL_APP_PASSWORD.";
+    if (this.mailProvider === "log") return "No mail provider is configured in production; set AGENTMAIL_API_KEY and AGENTMAIL_INBOX (or GMAIL_USER and GMAIL_APP_PASSWORD).";
     return null;
   },
   get senderName() {
@@ -65,6 +66,13 @@ export const config = {
   },
   get hasResend() {
     return Boolean(process.env.RESEND_API_KEY);
+  },
+  get hasAgentmail() {
+    return Boolean(process.env.AGENTMAIL_API_KEY && process.env.AGENTMAIL_INBOX);
+  },
+  /** Providers with an inbox the app reads replies from. */
+  get pollsInbox() {
+    return (this.mailProvider === "gmail" || this.mailProvider === "agentmail") && !this.dryRun;
   },
   get hasGmail() {
     return Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);

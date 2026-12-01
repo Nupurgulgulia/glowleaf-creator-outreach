@@ -120,11 +120,27 @@ clarification), hard stop 105 minutes after upload, all inside the 2-hour deadli
 `timing: {"reminder_after_s": 20, "final_after_s": 20, "hard_stop_s": 180}` with the upload.
 
 ## Email
-Mail goes through a provider interface (`src/lib/mail/provider.ts`): **Gmail** (SMTP to send, IMAP to read replies),
+Mail goes through a provider interface (`src/lib/mail/provider.ts`): **AgentMail** (REST API inbox), **Gmail** (SMTP to send, IMAP to read replies),
 **Resend**, or **log** (records only). Every email goes to the real address in the workbook; there is no hardcoded
 recipient in production.
 
-### Gmail setup (recommended)
+### AgentMail setup
+[AgentMail](https://agentmail.to) gives the app an inbox over a REST API (no SMTP or app passwords).
+1. In the AgentMail console, create (or pick) the inbox, for example `name@agentmail.to`, and create an API key.
+2. In Vercel (Project > Settings > Environment Variables): `AGENTMAIL_INBOX` = the inbox address, `AGENTMAIL_API_KEY` = the
+   key (marked **Sensitive**), `MAIL_MODE=live`. AgentMail is chosen automatically when both are set (or set
+   `MAIL_PROVIDER=agentmail`). Redeploy.
+3. Check the login without sending anything: `GET /api/mail/check` with header `x-eval-secret: <EVAL_SECRET>`.
+
+How it works: each email is sent with `POST /v0/inboxes/{inbox}/messages/send` (our `[INV-x]` subject, text and HTML,
+`In-Reply-To` / `References` headers). AgentMail assigns the real `Message-ID`; the app records it, so a creator's reply
+threads to the email it answers. Replies are read from the inbox's `unread` messages (whenever a run board or
+`GET /api/runs/{id}` is open, at most every 20 s, and on every `/api/tick`), matched like Gmail replies (thread headers, then
+subject tag plus sender), and labelled `read` + `glowleaf-processed`. Plan limits apply: AgentMail's free plan sends
+100 emails a day, adds a "Sent via AgentMail" footer, and a new, unverified account can only send to the address it
+signed up with; after verification the number of distinct new recipients ramps up over the first week.
+
+### Gmail setup
 1. Create a dedicated Gmail account for the app (for example `glowleaf.outreach@gmail.com`), not a personal one.
 2. Turn on 2-Step Verification: Google Account > Security > 2-Step Verification.
 3. Create an app password: Google Account > Security > 2-Step Verification > **App passwords**
@@ -185,7 +201,9 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | Variable | Needed | Purpose |
 |---|---|---|
 | `DATABASE_URL` | Production | Postgres connection string (Neon via the Vercel integration). Unset: in-memory PGlite |
-| `MAIL_PROVIDER` | | `gmail` (default when Gmail credentials are set), `resend`, or `log` |
+| `MAIL_PROVIDER` | | `agentmail`, `gmail`, `resend` or `log`. Default: the first configured of AgentMail, Gmail, Resend |
+| `AGENTMAIL_INBOX` | For AgentMail | The AgentMail inbox address that sends and receives |
+| `AGENTMAIL_API_KEY` | For AgentMail | AgentMail API key (Sensitive) |
 | `MAIL_MODE` | Production | `live` to really send; `log_only` records only (refused in production unless `ALLOW_LOG_ONLY=true`). Legacy `DRY_RUN` is still honoured |
 | `GMAIL_USER` | For Gmail | The dedicated Gmail account that sends and receives |
 | `GMAIL_APP_PASSWORD` | For Gmail | 16-character app password: Google Account > Security > 2-Step Verification (on) > App passwords |

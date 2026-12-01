@@ -11,7 +11,7 @@ let last = 0;
 let running: Promise<unknown> | null = null;
 
 export async function maybePollInbox(db: Db): Promise<void> {
-  if (config.mailProvider !== "gmail" || config.dryRun) return;
+  if (!config.pollsInbox) return;
   if (running || Date.now() - last < MIN_GAP_MS) return;
   last = Date.now();
   running = pollInbox(db, 10)

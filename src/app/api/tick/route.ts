@@ -32,7 +32,7 @@ async function handle(req: Request) {
     const db = await getDb();
     const started = Date.now();
     // 1. Read new replies from the mailbox (Gmail). 2. Fire due timers and close finished runs.
-    const inbox = config.mailProvider === "gmail" && !config.dryRun ? await pollInbox(db) : null;
+    const inbox = config.pollsInbox ? await pollInbox(db) : null;
     const r = await tickDue(db);
     return json(200, { processed: r.runs, inbox, ms: Date.now() - started, results: r.results });
   } catch (e) {

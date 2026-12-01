@@ -1,5 +1,6 @@
 /**
  * Mail provider interface: everything that touches a real mailbox goes through `send` and `fetchNew`.
+ * - agentmail: one AgentMail inbox over its REST API (send, read unread replies, label them processed).
  * - gmail:  one dedicated Gmail account. SMTP (nodemailer, app password) to send, IMAP (imapflow) to read replies.
  * - resend: Resend API to send (replies arrive through the /api/inbound/email webhook instead of polling).
  * - log:    nothing leaves the server; the outbox still records every email.
@@ -28,6 +29,8 @@ export interface ProviderResult {
   error?: string;
   /** False for permanent failures (e.g. the address does not exist), so we stop retrying. */
   retryable?: boolean;
+  /** The Message-ID actually used on the wire, when the provider assigns its own (AgentMail). Recorded for threading. */
+  wireMessageId?: string;
 }
 
 export interface InboundEmail {
@@ -48,7 +51,7 @@ export interface InboundEmail {
 }
 
 export interface MailProvider {
-  name: "gmail" | "resend" | "log";
+  name: "agentmail" | "gmail" | "resend" | "log";
   send(m: OutboundEmail): Promise<ProviderResult>;
   /** Unprocessed inbound mail, oldest first. Providers without an inbox return []. */
   fetchNew(limit?: number): Promise<InboundEmail[]>;
@@ -61,6 +64,8 @@ export const providerOverride: { current: MailProvider | null } = { current: nul
 export async function getProvider(): Promise<MailProvider> {
   if (providerOverride.current) return providerOverride.current;
   switch (config.mailProvider) {
+    case "agentmail":
+      return (await import("./providers/agentmail")).agentmailProvider();
     case "gmail":
       return (await import("./providers/gmail")).gmailProvider();
     case "resend":
@@ -85,6 +90,7 @@ export const logProvider: MailProvider = {
 /** The "From" header: SENDER_NAME plus the sending account. */
 export function fromAddress(): string {
   const name = config.senderName.replace(/"/g, "");
+  if (config.mailProvider === "agentmail" && process.env.AGENTMAIL_INBOX) return `"${name}" <${process.env.AGENTMAIL_INBOX.trim()}>`;
   if (config.mailProvider === "gmail" && process.env.GMAIL_USER) return `"${name}" <${process.env.GMAIL_USER}>`;
   return process.env.MAIL_FROM || `${name} <onboarding@resend.dev>`;
 }

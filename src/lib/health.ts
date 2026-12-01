@@ -20,6 +20,7 @@ export function healthReport(now: Date = new Date()) {
       classifier: config.hasAnthropic || config.hasGemini,
       llm: llmProvider() ?? "none",
       mail: config.mailProvider !== "log",
+      agentmail: config.hasAgentmail,
       gmail: config.hasGmail,
       resend: config.hasResend,
     },

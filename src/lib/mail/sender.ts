@@ -36,6 +36,8 @@ export interface SendResult {
   /** Where the email actually went (differs from `to` only in test-delivery mode). */
   delivered_to?: string;
   attempts?: number;
+  /** Message-ID the provider actually used, when it assigns its own. */
+  wire_message_id?: string;
 }
 
 export const MAX_ATTEMPTS = 3;
@@ -49,7 +51,7 @@ export const mailRuntime = {
 export function testRecipient(): string | null {
   const v = process.env.MAIL_TEST_RECIPIENT?.trim();
   if (!v) return null;
-  if (config.mailProvider === "gmail") return null;
+  if (config.mailProvider === "gmail" || config.mailProvider === "agentmail") return null;
   if (config.isProduction && !["1", "true", "yes"].includes((process.env.ALLOW_TEST_RECIPIENT ?? "").toLowerCase())) return null;
   return v;
 }
@@ -88,7 +90,7 @@ export async function sendMail(mail: OutgoingMail): Promise<SendResult> {
       headers: mail.headers,
       idempotencyKey: mail.idempotencyKey ?? `${mail.kind}|${mail.to}|${mail.subject}|${mail.text}`,
     });
-    if (r.ok) return { provider_message_id: r.providerId || messageId, status: "SENT", delivered_to: copy.to, attempts: attempt };
+    if (r.ok) return { provider_message_id: r.providerId || messageId, status: "SENT", delivered_to: copy.to, attempts: attempt, wire_message_id: r.wireMessageId };
     lastError = r.error ?? "send failed";
     if (r.retryable === false) break;
     if (attempt < MAX_ATTEMPTS) await mailRuntime.sleep(500 * 3 ** (attempt - 1)); // 0.5s, 1.5s

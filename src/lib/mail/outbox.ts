@@ -105,6 +105,10 @@ export async function deliver(q: Queryable, m: DeliverInput): Promise<SendResult
     `UPDATE messages SET status = $2, provider_message_id = $3, error = $4, delivered_to = $5, attempts = $6 WHERE id = $1`,
     [rowId, result.status, result.provider_message_id, result.error ?? null, result.delivered_to ?? m.to, result.attempts ?? 0],
   );
+  // Providers that assign their own Message-ID (AgentMail): keep the real one, so replies thread to this email.
+  if (result.wire_message_id && result.wire_message_id !== messageId) {
+    await q.query(`UPDATE messages SET rfc_message_id = $2 WHERE id = $1`, [rowId, result.wire_message_id]).catch(() => undefined);
+  }
   return result;
 }
 
