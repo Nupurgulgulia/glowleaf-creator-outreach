@@ -1,12 +1,12 @@
 /** Gemini provider (mocked HTTP): provider selection, structured classifier output, composer drafts, model fallback. */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { geminiJson, llmProvider, llmRuntime } from "@/lib/language/llm";
+import { geminiJson, llmProvider, llmRuntime, openRouterModel, resetOpenRouterModel } from "@/lib/language/llm";
 import { callGemini, configuredClassifier } from "@/lib/language/claude";
 import { classifyReply } from "@/lib/language/classify";
 import { callGeminiComposer, composeBody, configuredComposer } from "@/lib/language/composer";
 import { buildContract, templateFor, type DraftRow } from "@/lib/core/drafting";
 
-const KEYS = ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "LLM_PROVIDER", "GEMINI_MODEL"];
+const KEYS = ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "LLM_PROVIDER", "GEMINI_MODEL", "OPENROUTER_MODEL"];
 const saved: Record<string, string | undefined> = {};
 const realFetch = llmRuntime.fetch;
 let calls: { url: string; body: Record<string, unknown> }[];
@@ -18,6 +18,7 @@ beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
   for (const k of KEYS) delete process.env[k];
   calls = [];
+  resetOpenRouterModel();
   llmRuntime.fetch = async (input, init) => {
     calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
     return reply(String(input));
@@ -95,16 +96,38 @@ describe("Gemini calls", () => {
     expect(calls[0].url.startsWith("https://generativelanguage.googleapis.com/")).toBe(true);
   });
 
-  it("sends OpenRouter keys (sk-or-) to OpenRouter with a JSON schema, defaulting to Gemini 2.5 Flash", async () => {
+  it("sends OpenRouter keys (sk-or-) to OpenRouter with a JSON schema, defaulting to Gemini 3.8 Flash", async () => {
     process.env.GEMINI_API_KEY = "sk-or-v1-" + "z".repeat(64);
     reply = () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ a: 5 }) } }] }), { status: 200 });
     const r = await geminiJson<{ a: number }>({ system: "s", user: "u", schema: { type: "OBJECT", properties: { a: { type: "NUMBER", nullable: true } } } });
     expect(r).toEqual({ a: 5 });
     expect(calls[0].url).toBe("https://openrouter.ai/api/v1/chat/completions");
     expect(calls[0].body).toMatchObject({
-      model: "google/gemini-2.5-flash",
+      model: "google/gemini-3.8-flash",
       response_format: { type: "json_schema", json_schema: { schema: { type: "object", properties: { a: { type: ["number", "null"] } }, required: ["a"] } } },
     });
+  });
+
+  it("when OpenRouter retires a model (404), tries the next one and remembers the one that works", async () => {
+    process.env.GEMINI_API_KEY = "sk-or-v1-" + "z".repeat(64);
+    reply = () => new Response(JSON.stringify({ error: { message: "no provider serves this model anymore", code: 404 } }), { status: 404 });
+    let n = 0;
+    llmRuntime.fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body));
+      calls.push({ url: String(input), body });
+      n++;
+      return body.model === "google/gemini-3.7-flash"
+        ? new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ a: 7 }) } }] }), { status: 200 })
+        : reply(String(input));
+    };
+    const schema = { type: "OBJECT" as const, properties: { a: { type: "NUMBER" as const } } };
+    expect(await geminiJson<{ a: number }>({ system: "s", user: "u", schema })).toEqual({ a: 7 });
+    expect(calls.map((c) => c.body.model)).toEqual(["google/gemini-3.8-flash", "google/gemini-3.7-flash"]);
+    expect(openRouterModel()).toBe("google/gemini-3.7-flash");
+    calls = [];
+    await geminiJson({ system: "s", user: "u", schema });
+    expect(calls.map((c) => c.body.model)).toEqual(["google/gemini-3.7-flash"]);
+    void n;
   });
 
   it("classifies a reply, and the code's cross-checks still apply to Gemini's answer", async () => {

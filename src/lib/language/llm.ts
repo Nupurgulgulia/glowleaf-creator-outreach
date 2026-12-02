@@ -5,7 +5,7 @@
  *
  * Gemini is called over its REST API with a JSON response schema, so the output is structured like Claude's.
  * The same key variable may hold an OpenRouter key ("sk-or-..."); the model is then reached through OpenRouter
- * (default google/gemini-2.5-flash, OPENROUTER_MODEL to change it) with a JSON schema response format.
+ * (default google/gemini-3.8-flash, then newer-to-older Flash fallbacks; OPENROUTER_MODEL to pin one) with a JSON schema response format.
  */
 export type LlmProvider = "anthropic" | "gemini";
 
@@ -46,8 +46,21 @@ function geminiModels(preferred?: string): string[] {
 
 const isOpenRouterKey = (key: string) => key.startsWith("sk-or-");
 
+/** OpenRouter retires models; these are tried in order, and the first one that answers is remembered. */
+const OPENROUTER_FALLBACKS = ["google/gemini-3.8-flash", "google/gemini-3.7-flash", "google/gemini-3.5-flash", "google/gemini-3-flash-preview"];
+let workingOpenRouterModel: string | null = null;
+
+export function openRouterModels(): string[] {
+  return [...new Set([process.env.OPENROUTER_MODEL?.trim(), workingOpenRouterModel, ...OPENROUTER_FALLBACKS].filter((m): m is string => Boolean(m)))];
+}
+
 export function openRouterModel(): string {
-  return process.env.OPENROUTER_MODEL?.trim() || "google/gemini-2.5-flash";
+  return openRouterModels()[0];
+}
+
+/** Tests only. */
+export function resetOpenRouterModel() {
+  workingOpenRouterModel = null;
 }
 
 export function geminiModelName(): string {
@@ -72,8 +85,24 @@ export function toJsonSchema(sch: GeminiSchema): Record<string, unknown> {
   }
 }
 
-/** One structured call through OpenRouter (OpenAI-compatible chat completions). */
-async function openRouterJson<T>(key: string, opts: { system: string; user: string; schema: GeminiSchema; temperature?: number; timeoutMs?: number; maxTokens?: number }): Promise<T | null> {
+type OpenRouterOpts = { system: string; user: string; schema: GeminiSchema; temperature?: number; timeoutMs?: number; maxTokens?: number };
+
+/**
+ * One structured call through OpenRouter. A model OpenRouter no longer serves (404) moves on to the next one in
+ * openRouterModels(); the model that works is remembered for later calls.
+ */
+async function openRouterJson<T>(key: string, opts: OpenRouterOpts): Promise<T | null> {
+  for (const model of openRouterModels()) {
+    const r = await openRouterCall<T>(key, model, opts);
+    if (r === "model_gone") continue;
+    if (r !== null) workingOpenRouterModel = model;
+    return r;
+  }
+  console.warn(`[openrouter] none of ${openRouterModels().join(", ")} is available; set OPENROUTER_MODEL to a current model id`);
+  return null;
+}
+
+async function openRouterCall<T>(key: string, model: string, opts: OpenRouterOpts): Promise<T | null | "model_gone"> {
   const formats: Record<string, unknown>[] = [
     { type: "json_schema", json_schema: { name: "result", strict: true, schema: toJsonSchema(opts.schema) } },
     { type: "json_object" },
@@ -92,7 +121,7 @@ async function openRouterJson<T>(key: string, opts: { system: string; user: stri
           ...(process.env.APP_URL ? { "http-referer": process.env.APP_URL } : {}),
         },
         body: JSON.stringify({
-          model: openRouterModel(),
+          model,
           messages: [
             { role: "system", content: `${opts.system}\n\nRespond with one JSON object only, matching this JSON schema:\n${JSON.stringify(toJsonSchema(opts.schema))}` },
             { role: "user", content: opts.user },
@@ -103,8 +132,12 @@ async function openRouterJson<T>(key: string, opts: { system: string; user: stri
         }),
       });
       if (res.status === 400 && response_format.type === "json_schema") continue; // model without schema support
+      if (res.status === 404) {
+        console.warn(`[openrouter] ${model} is not available any more; trying the next model`);
+        return "model_gone";
+      }
       if (!res.ok) {
-        console.warn(`[openrouter] ${openRouterModel()} HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, " ").slice(0, 300)}`);
+        console.warn(`[openrouter] ${model} HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, " ").slice(0, 300)}`);
         return null;
       }
       const out = (await res.json()) as { choices?: { message?: { content?: string | null; refusal?: string | null }; finish_reason?: string }[] };
@@ -112,7 +145,7 @@ async function openRouterJson<T>(key: string, opts: { system: string; user: stri
       if (!text) return null;
       return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")) as T;
     } catch (e) {
-      console.warn(`[openrouter] ${openRouterModel()} call failed: ${(e as Error).message}`);
+      console.warn(`[openrouter] ${model} call failed: ${(e as Error).message}`);
       return null;
     } finally {
       clearTimeout(timer);

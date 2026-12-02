@@ -226,7 +226,7 @@ npm run dev                  # http://localhost:3000, in-memory database, DRY_RU
 | `ANTHROPIC_COMPOSER_MODEL` | | Negotiation writer, default `claude-sonnet-5-5` |
 | `GEMINI_API_KEY` (or `gemini_api_key`, `GOOGLE_API_KEY`) | Alternative | Gemini reads replies and drafts emails when no Anthropic key is set. Accepts an AI Studio key (`AIza…`), a Vertex AI express key (`AQ.…`) or an OpenRouter key (`sk-or-…`, also as `OPENROUTER_API_KEY`) |
 | `GEMINI_MODEL` | | Gemini model id; default `gemini-flash-latest`, falling back to `gemini-2.5-flash` |
-| `OPENROUTER_MODEL` | | Model used with an OpenRouter key, default `google/gemini-2.5-flash` |
+| `OPENROUTER_MODEL` | | Model used with an OpenRouter key. Default `google/gemini-3.8-flash`; if OpenRouter retires a model the app tries 3.7 Flash, 3.5 Flash, then 3 Flash preview |
 | `EVAL_SECRET` | Optional | Enables `GET /api/evals` (scored negotiation evals on the deployment); send it as `x-eval-secret` |
 | `LLM_PROVIDER` | | Force `anthropic`, `gemini` or `none` |
 | `TICK_SECRET` | Optional | Protects `/api/tick` |
