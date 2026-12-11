@@ -6,7 +6,7 @@ import { maybePollInbox } from "@/lib/inbound/throttle";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** GET /api/runs/{id} — run state, counts per outcome, every invitation and its timeline. Also nudges timers. */
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {

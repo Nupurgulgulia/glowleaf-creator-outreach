@@ -18,6 +18,8 @@ export interface AdvanceResult {
 }
 
 const TIMER_BATCH = 50;
+/** A run still open this long after its hard stop is history: close it quietly instead of emailing anyone now. */
+const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 
 export async function advanceRun(db: Db, runId: string, now: Date = new Date()): Promise<AdvanceResult> {
   const out: AdvanceResult = { invites_sent: 0, timers_fired: 0, hard_stopped: 0, completed: false };
@@ -25,10 +27,19 @@ export async function advanceRun(db: Db, runId: string, now: Date = new Date()):
   if (!run || run.status !== "RUNNING") return out;
   const clock = () => now;
 
-  out.invites_sent = await sendQueuedInvites(db, runId, clock);
+  const stopAt = run.hard_stop_at ? new Date(run.hard_stop_at).getTime() : null;
+  const stopped = stopAt !== null && now.getTime() >= stopAt;
+  if (stopAt !== null && now.getTime() - stopAt > STALE_AFTER_MS) {
+    out.hard_stopped = await abandonRun(db, runId, now);
+    out.completed = true;
+    return out;
+  }
+
+  // After the hard stop nothing more goes to creators: no invitations, reminders or counters.
+  if (!stopped) out.invites_sent = await sendQueuedInvites(db, runId, clock);
 
   // Due waits (reminders and cut-offs), oldest first.
-  const due = (
+  const due = stopped ? [] : (
     await db.query<{ id: number; invite_id: string; type: "REMINDER" | "CUTOFF" }>(
       `SELECT id, invite_id, type FROM timers
         WHERE run_id = $1 AND invite_id <> '*' AND type IN ('REMINDER', 'CUTOFF')
@@ -43,7 +54,7 @@ export async function advanceRun(db: Db, runId: string, now: Date = new Date()):
   }
 
   // Hard stop: everything still open is closed (silent -> NO_RESPONSE, mid-negotiation -> DECLINED), no emails.
-  if (run.hard_stop_at && now.getTime() >= new Date(run.hard_stop_at).getTime()) {
+  if (stopped) {
     const fired = await db.query(
       `UPDATE timers SET claimed_at = $2, done_at = $2 WHERE run_id = $1 AND type = 'HARD_STOP' AND done_at IS NULL RETURNING id`,
       [runId, now],
@@ -58,4 +69,19 @@ export async function advanceRun(db: Db, runId: string, now: Date = new Date()):
 
   out.completed = await maybeComplete(db, runId, now);
   return out;
+}
+
+/** Closes everything in a long-expired run without sending any email, including the summary. */
+async function abandonRun(db: Db, runId: string, now: Date): Promise<number> {
+  return db.tx(async (q) => {
+    const closed = await q.query(
+      `UPDATE invitations SET stage = 'CLOSED', outcome = 'NO_RESPONSE', version = version + 1, updated_at = $2
+        WHERE run_id = $1 AND outcome IS NULL RETURNING invite_id`,
+      [runId, now],
+    );
+    await q.query(`UPDATE timers SET cancelled = true WHERE run_id = $1 AND done_at IS NULL`, [runId]);
+    await q.query(`UPDATE runs SET status = 'COMPLETE' WHERE id = $1 AND status = 'RUNNING'`, [runId]);
+    await logEvent(q, runId, null, "RUN_ABANDONED", { reason: "hard stop passed long ago; closed with no emails", closed: closed.rows.length });
+    return closed.rows.length;
+  });
 }

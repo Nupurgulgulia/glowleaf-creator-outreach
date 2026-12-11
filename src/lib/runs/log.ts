@@ -299,6 +299,9 @@ function anchorSentEmails(rows: SortRow[], messages: P[]): void {
         m.t = composed.t + 0.5;
         continue;
       }
+      // Already after the step that wrote it: the clock order is right. (Invitations are sent in parallel, so other
+      // invitations' entries can sit between the email and the state change that follows it.)
+      if (list.some((r) => r.type === "EMAIL_COMPOSED" && str(r.details?.action) === kind && r.t <= m.t && !replyBetween(r.t, m.t))) continue;
       const next = later.find((r) => AFTER_SEND.test(r.type));
       if (next && next.t > m.t) m.t = next.t - 0.5;
     }

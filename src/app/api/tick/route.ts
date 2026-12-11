@@ -7,7 +7,7 @@ import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /**
  * POST (or GET) /api/tick — advance every run with work due. Called every minute by an external scheduler.

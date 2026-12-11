@@ -4,6 +4,8 @@
  *   - PGlite (real Postgres compiled to WASM, in-process) for tests and local dev without a database
  * Both enforce the same schema, check constraints and row locks.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { SCHEMA_SQL } from "./schema";
 
 export interface Queryable {
@@ -18,17 +20,35 @@ export interface Db extends Queryable {
   close(): Promise<void>;
 }
 
+/**
+ * While a transaction is open, every query made by the same call chain (including helpers that call getDb() themselves,
+ * such as the Gmail account lookup during a send) runs on that transaction's connection. Asking the pool for a second
+ * connection from inside a transaction exhausts the pool under parallel sends and stalls the whole app.
+ */
+function joinOpenTx(base: Db): Db {
+  const open = new AsyncLocalStorage<Queryable>();
+  return {
+    query: <T>(sql: string, params?: unknown[]) => (open.getStore() ?? base).query<T>(sql, params),
+    exec: (sql) => (open.getStore() ?? base).exec(sql),
+    tx: <T>(fn: (q: Queryable) => Promise<T>) => {
+      const current = open.getStore();
+      return current ? fn(current) : base.tx((q) => open.run(q, () => fn(q)));
+    },
+    close: () => base.close(),
+  };
+}
+
 async function pgDb(url: string): Promise<Db> {
   const { Pool, types } = await import("pg");
   // Return bigint (count, bigserial) as JS numbers; our values are small.
   types.setTypeParser(20, (v: string) => Number(v));
   const pool = new Pool({
     connectionString: url,
-    max: 3,
+    max: 10,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000, // Neon may need a few seconds to wake from scale-to-zero
   });
-  return {
+  return joinOpenTx({
     query: (sql, params) => pool.query(sql, params as unknown[]) as never,
     exec: async (sql) => {
       await pool.query(sql);
@@ -53,7 +73,7 @@ async function pgDb(url: string): Promise<Db> {
       }
     },
     close: () => pool.end(),
-  };
+  });
 }
 
 export async function createPgliteDb(): Promise<Db> {
@@ -66,21 +86,36 @@ export async function createPgliteDb(): Promise<Db> {
       await runner.exec(sql);
     },
   });
-  return {
+  return joinOpenTx({
     ...q(pg),
     tx: (fn) => pg.transaction((t) => fn(q(t))),
     close: () => pg.close(),
-  };
+  });
 }
 
 let dbPromise: Promise<Db> | null = null;
 let schemaReady: Promise<void> | null = null;
 
+const SCHEMA_HASH = createHash("sha256").update(SCHEMA_SQL).digest("hex");
+
+/**
+ * Runs the schema only when it changed. The ALTER TABLE statements take exclusive locks, so running them on every
+ * cold start deadlocked against runs that were already in progress.
+ */
 async function ensureSchema(db: Db): Promise<void> {
+  const current = async (q: Queryable) => {
+    const exists = await q.query<{ t: string | null }>("SELECT to_regclass('schema_meta')::text AS t");
+    if (!exists.rows[0]?.t) return false;
+    return (await q.query<{ hash: string }>("SELECT hash FROM schema_meta WHERE id = 1")).rows[0]?.hash === SCHEMA_HASH;
+  };
+  if (await current(db)) return;
   await db.tx(async (q) => {
     // Serialise concurrent cold starts so CREATE ... IF NOT EXISTS never races.
     await q.query("SELECT pg_advisory_xact_lock(727274)");
+    if (await current(q)) return;
     await q.exec(SCHEMA_SQL);
+    await q.exec("CREATE TABLE IF NOT EXISTS schema_meta (id integer PRIMARY KEY, hash text NOT NULL)");
+    await q.query("INSERT INTO schema_meta (id, hash) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET hash = EXCLUDED.hash", [SCHEMA_HASH]);
   });
 }
 
