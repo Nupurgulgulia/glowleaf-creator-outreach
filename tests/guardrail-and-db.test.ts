@@ -130,3 +130,13 @@ describe("database safety gates", () => {
     }
   });
 });
+
+describe("database connection string", () => {
+  it("asks for full certificate checks explicitly (no deprecation warning, same security)", async () => {
+    const { explicitSsl } = await import("@/lib/db/client");
+    expect(explicitSsl("postgresql://u:p@h/db?sslmode=require")).toBe("postgresql://u:p@h/db?sslmode=verify-full");
+    expect(explicitSsl("postgresql://u:p@h/db?sslmode=require&channel_binding=require")).toBe("postgresql://u:p@h/db?sslmode=verify-full&channel_binding=require");
+    expect(explicitSsl("postgresql://u:p@h/db?channel_binding=require&sslmode=prefer")).toBe("postgresql://u:p@h/db?channel_binding=require&sslmode=verify-full");
+    expect(explicitSsl("postgresql://u:p@h/db?sslmode=disable")).toBe("postgresql://u:p@h/db?sslmode=disable");
+  });
+});

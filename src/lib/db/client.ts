@@ -38,12 +38,20 @@ function joinOpenTx(base: Db): Db {
   };
 }
 
+/**
+ * node-postgres treats sslmode=require/prefer/verify-ca as verify-full and prints a deprecation warning on every cold
+ * start. Ask for verify-full explicitly: the same behaviour (certificate and host checked), without the warning.
+ */
+export function explicitSsl(url: string): string {
+  return url.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, "$1sslmode=verify-full");
+}
+
 async function pgDb(url: string): Promise<Db> {
   const { Pool, types } = await import("pg");
   // Return bigint (count, bigserial) as JS numbers; our values are small.
   types.setTypeParser(20, (v: string) => Number(v));
   const pool = new Pool({
-    connectionString: url,
+    connectionString: explicitSsl(url),
     max: 10,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000, // Neon may need a few seconds to wake from scale-to-zero

@@ -189,9 +189,14 @@ mode, a reply from the test inbox counts as the creator named in "(for ...)".
 
 ## Scheduling
 Timers advance whenever the app is used: every `GET /api/runs/{id}`, every run-board poll (every 3 s), every reply and
-every upload runs the due work for that run. On top of that, something should call `POST /api/tick` every minute:
-- **Recommended:** a free every-minute job at cron-job.org (or any cron service) calling `POST https://<app>/api/tick`.
-- **Backup:** `.github/workflows/tick.yml` calls it every 5 minutes from GitHub Actions (best effort).
+every upload runs the due work for that run. Runs must also advance when nobody has the app open, so `POST /api/tick`
+is called about once a minute, all day:
+- **The ticker** (`.github/workflows/tick.yml`): each GitHub Actions run ticks every minute for ~5h45m and then starts
+  the next run itself, so the chain covers the whole day. GitHub's own `schedule` trigger is not enough on its own:
+  in practice it fired only a few times a day (Dec 2026), which left reminders and summaries waiting for hours. The
+  half-hourly schedule only restarts the chain if it breaks. Free on a public repository.
+- **Optional second source:** a free every-minute job at cron-job.org (or any cron service) calling
+  `POST https://<app>/api/tick`.
 
 If `TICK_SECRET` is set, send it as `x-tick-secret` or `Authorization: Bearer <secret>` (and add it as a GitHub Actions
 secret). Vercel Hobby cron only runs once a day, so it is not used. A tick only does work that is already due, so extra

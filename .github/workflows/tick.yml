@@ -1,18 +1,47 @@
-# Backup scheduler: GitHub runs this every 5 minutes (best effort, it can lag).
-# The primary ticks are every page poll / status read and an every-minute external cron (see README).
+# The scheduler: calls POST /api/tick about once a minute, all day, so reminders, cut-offs, hard stops and summaries
+# go out on time even when nobody has the app open.
+#
+# GitHub runs "schedule" triggers late and rarely (in practice a few times a day), so instead of one short job per
+# schedule, each run keeps ticking every minute for ~5h45m (GitHub's job limit is 6h) and then starts the next run
+# itself (workflow_dispatch with the built-in token). The half-hourly schedule only restarts the chain if it ever
+# breaks; the concurrency group keeps exactly one ticker running. Free for public repositories.
+#
+# A dedicated every-minute cron service (cron-job.org calling POST /api/tick) is a good second source; extra ticks
+# are harmless because a tick only does work that is already due.
 name: tick
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: [".github/workflows/tick.yml"]
+concurrency:
+  group: ticker
+  cancel-in-progress: false
+permissions:
+  actions: write
+  contents: read
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 355
+    env:
+      APP_URL: ${{ vars.APP_URL || 'https://glowleaf-creator-outreach-rho.vercel.app' }}
+      TICK_SECRET: ${{ secrets.TICK_SECRET }}
     steps:
-      - name: Advance due runs
-        env:
-          APP_URL: ${{ vars.APP_URL || 'https://glowleaf-creator-outreach-rho.vercel.app' }}
-          TICK_SECRET: ${{ secrets.TICK_SECRET }}
+      - name: Tick every minute for ~5h45m
         run: |
-          curl -fsS -X POST "$APP_URL/api/tick" -H "x-tick-secret: ${TICK_SECRET}" --max-time 60
+          end=$((SECONDS + 20700))
+          n=0
+          while [ $SECONDS -lt $end ]; do
+            n=$((n + 1))
+            code=$(curl -sS -o /tmp/tick.json -w '%{http_code}' -X POST "$APP_URL/api/tick" -H "x-tick-secret: ${TICK_SECRET}" --max-time 150 || echo "000")
+            echo "$(date -u +%H:%M:%S) tick $n -> HTTP $code $(head -c 200 /tmp/tick.json 2>/dev/null)"
+            sleep 60
+          done
+      - name: Start the next ticker
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run tick.yml --repo "$GITHUB_REPOSITORY" --ref main
