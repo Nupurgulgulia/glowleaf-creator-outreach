@@ -67,9 +67,9 @@ async function imapClient() {
  * Message-IDs end in @outreach.glowleaf), our plus-address (name+INV-001.ab12cd34@...), or a bounce.
  */
 export function isCampaignMail(h: { subject: string; from: string[]; to: string[]; inReplyTo: string; references: string }): boolean {
-  if (/\[?\bINV-\d{2,}\b/i.test(h.subject)) return true;
+  if (/\[INV-[\w-]*\d[\w-]*\]|\bINV-\d{2,}\b/i.test(h.subject)) return true;
   if (/@outreach\.glowleaf>/i.test(`${h.inReplyTo} ${h.references}`)) return true;
-  if (h.to.some((a) => /\+inv-\d+/i.test(a))) return true;
+  if (h.to.some((a) => /\+inv-[\w-]*\d/i.test(a))) return true;
   if (h.from.some((a) => /^(mailer-daemon|postmaster)@/i.test(a))) return true;
   return /^(delivery status notification|undeliverable|undelivered mail|mail delivery (failed|subsystem)|returned mail|failure notice|address not found)/i.test(h.subject.trim());
 }
@@ -115,8 +115,11 @@ export function gmailProvider(): MailProvider {
       try {
         auth = await gmailAuth();
       } catch (e) {
-        // Not connected, or Google refused to refresh the token: retrying won't help until someone reconnects.
-        return { ok: false, providerId: "", error: (e as Error).message, retryable: false };
+        // Not connected, or Google refused the token: retrying won't help until someone reconnects. Anything else
+        // (a slow database or network) is temporary.
+        const error = (e as Error).message;
+        const permanent = /not connected|not set up|reconnect Gmail|invalid_grant|invalid_client|unauthorized_client/i.test(error);
+        return { ok: false, providerId: "", error, retryable: !permanent };
       }
       const transport = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: smtpAuth(auth) });
       try {

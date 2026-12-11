@@ -2,6 +2,7 @@ import { intakeWorkbook } from "@/lib/intake";
 import { notifyFileError } from "@/lib/mail/notifier";
 import { readUpload } from "@/lib/api/upload";
 import { json, jsonError } from "@/lib/api/http";
+import { background } from "@/lib/api/background";
 import { getDb } from "@/lib/db/client";
 import { createRun, recordRejectedRun } from "@/lib/runs/factory";
 import { sendQueuedInvites } from "@/lib/runs/outreach";
@@ -12,7 +13,7 @@ import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** POST /api/runs — validate the workbook, then create the run and send every invitation. */
 export async function POST(req: Request) {
@@ -68,7 +69,7 @@ export async function GET(req: Request) {
   const limit = Number.isInteger(asked) && asked > 0 ? Math.min(asked, 500) : 50;
   try {
     const db = await getDb();
-    await tickDue(db, new Date(), 3).catch((e) => console.error("[GET /api/runs] opportunistic tick", e));
+    await background(() => tickDue(db, new Date(), 3), "[GET /api/runs] opportunistic tick");
     return json(200, { runs: await listRuns(db, limit) });
   } catch (e) {
     console.error("[GET /api/runs]", e);

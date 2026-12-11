@@ -170,4 +170,7 @@ CREATE TABLE IF NOT EXISTS mail_accounts (
   last_error         text,
   last_error_at      timestamptz
 );
+
+-- Invitation sending is claimed with a short lease instead of a row lock held across the model call and SMTP.
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS send_claimed_at timestamptz;
 `;
